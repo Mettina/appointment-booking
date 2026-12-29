@@ -1,0 +1,61 @@
+@api = http://localhost:5000
+
+### 1. Register a provider
+POST {{api}}/auth/register
+Content-Type: application/json
+
+{ "name": "Sample Dental Clinic", "email": "clinic@test.com", "password": "Password123", "role": "Provider" }
+
+### 2. Register a customer
+POST {{api}}/auth/register
+Content-Type: application/json
+
+{ "name": "Sample Customer", "email": "customer@test.com", "password": "Password123", "role": "Customer" }
+
+### 3. Provider login
+# @name provider
+POST {{api}}/auth/login
+Content-Type: application/json
+
+{ "email": "clinic@test.com", "password": "Password123" }
+
+### 4. Customer login
+# @name customer
+POST {{api}}/auth/login
+Content-Type: application/json
+
+{ "email": "customer@test.com", "password": "Password123" }
+
+### 5. Provider adds a service
+# @name service
+POST {{api}}/services
+Authorization: Bearer {{provider.response.body.accessToken}}
+Content-Type: application/json
+
+{ "name": "Dental check-up", "durationMinutes": 30, "price": 25 }
+
+### 6. Provider sets working hours
+PUT {{api}}/hours
+Authorization: Bearer {{provider.response.body.accessToken}}
+Content-Type: application/json
+
+[ { "day": "Monday", "start": "09:00", "end": "17:00" } ]
+
+### 7. See open slots (a Monday in the future)
+GET {{api}}/services/{{service.response.body.id}}/slots?date=2027-01-04
+
+### 8. Customer books 09:30
+# @name booking
+POST {{api}}/appointments
+Authorization: Bearer {{customer.response.body.accessToken}}
+Content-Type: application/json
+
+{ "serviceId": "{{service.response.body.id}}", "start": "2027-01-04T09:30:00+03:00" }
+
+### 9. Provider confirms
+POST {{api}}/appointments/{{booking.response.body.id}}/confirm
+Authorization: Bearer {{provider.response.body.accessToken}}
+
+### 10. Customer views appointments
+GET {{api}}/appointments
+Authorization: Bearer {{customer.response.body.accessToken}}
