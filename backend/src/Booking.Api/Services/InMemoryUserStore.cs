@@ -32,6 +32,9 @@ public sealed class InMemoryUserStore(IPasswordHasher<UserAccount> passwordHashe
     public UserAccount? FindByEmail(string email) =>
         _users.TryGetValue(email.Trim(), out var user) ? user : null;
 
+    public UserAccount? FindById(Guid id) =>
+        _users.Values.FirstOrDefault(user => user.Id == id);
+
     public bool VerifyPassword(UserAccount user, string password) =>
         passwordHasher.VerifyHashedPassword(user, user.PasswordHash, password) != PasswordVerificationResult.Failed;
 }

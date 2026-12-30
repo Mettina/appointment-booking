@@ -59,6 +59,34 @@ public static class AuthEndpoints
             .ProducesValidationProblem()
             .Produces(StatusCodes.Status401Unauthorized);
 
+        auth.MapPost("/refresh", (
+            RefreshTokenRequest request,
+            InMemoryRefreshTokenStore refreshTokens,
+            InMemoryUserStore users,
+            JwtTokenService tokens) =>
+        {
+            if (string.IsNullOrWhiteSpace(request.RefreshToken) || request.RefreshToken.Length > 512)
+            {
+                return Results.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    [nameof(request.RefreshToken)] = ["A refresh token of 512 characters or fewer is required."]
+                });
+            }
+
+            if (!refreshTokens.TryConsume(request.RefreshToken, out var userId))
+            {
+                return Results.Unauthorized();
+            }
+
+            var user = users.FindById(userId);
+            return user is null
+                ? Results.Unauthorized()
+                : Results.Ok(tokens.CreateToken(user));
+        })
+            .Produces<LoginResponse>()
+            .ProducesValidationProblem()
+            .Produces(StatusCodes.Status401Unauthorized);
+
         auth.MapGet("/me", (ClaimsPrincipal principal) =>
         {
             var idValue = principal.FindFirstValue(JwtRegisteredClaimNames.Sub);

@@ -6,11 +6,12 @@ using Microsoft.IdentityModel.Tokens;
 
 namespace Booking.Api.Services;
 
-public sealed class JwtTokenService(JwtOptions options)
+public sealed class JwtTokenService(JwtOptions options, InMemoryRefreshTokenStore refreshTokens)
 {
     public LoginResponse CreateToken(UserAccount user)
     {
         var expiresAt = DateTimeOffset.UtcNow.AddMinutes(30);
+        var refreshToken = refreshTokens.Issue(user.Id);
         var claims = new[]
         {
             new Claim(JwtRegisteredClaimNames.Sub, user.Id.ToString()),
@@ -33,6 +34,8 @@ public sealed class JwtTokenService(JwtOptions options)
             accessToken,
             "Bearer",
             expiresAt,
+            refreshToken.Token,
+            refreshToken.ExpiresAtUtc,
             new AuthenticatedUser(user.Id, user.FullName, user.Email, user.Role));
     }
 }
