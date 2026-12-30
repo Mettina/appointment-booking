@@ -1,13 +1,88 @@
+using System.IdentityModel.Tokens.Jwt;
+using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text;
+using Booking.Api.Endpoints;
 using Booking.Api.Models;
 using Booking.Api.Services;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.OpenApi;
+using Microsoft.IdentityModel.Tokens;
 
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddEndpointsApiExplorer();
-builder.Services.AddSwaggerGen();
+builder.Services.AddSwaggerGen(options =>
+{
+    options.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme
+    {
+        Description = "Paste the access token returned by /api/auth/login.",
+        Name = "Authorization",
+        In = ParameterLocation.Header,
+        Type = SecuritySchemeType.Http,
+        Scheme = "bearer",
+        BearerFormat = "JWT"
+    });
+    options.OperationFilter<AuthorizeOperationFilter>();
+});
+
+var configuredSigningKey = builder.Configuration["Jwt:SigningKey"];
+var generatedDevelopmentKey = false;
+if (string.IsNullOrWhiteSpace(configuredSigningKey))
+{
+    if (!builder.Environment.IsDevelopment())
+    {
+        throw new InvalidOperationException("Set Jwt:SigningKey in configuration before running outside Development.");
+    }
+
+    configuredSigningKey = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+    generatedDevelopmentKey = true;
+}
+
+if (Encoding.UTF8.GetByteCount(configuredSigningKey) < 32)
+{
+    throw new InvalidOperationException("Jwt:SigningKey must contain at least 32 bytes.");
+}
+
+var jwtOptions = new JwtOptions(
+    configuredSigningKey,
+    builder.Configuration["Jwt:Issuer"] ?? "AppointmentBookingApi",
+    builder.Configuration["Jwt:Audience"] ?? "AppointmentBookingClient");
+var signingKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtOptions.SigningKey));
+
+builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+    .AddJwtBearer(options =>
+    {
+        options.MapInboundClaims = false;
+        options.TokenValidationParameters = new TokenValidationParameters
+        {
+            ValidateIssuerSigningKey = true,
+            IssuerSigningKey = signingKey,
+            ValidateIssuer = true,
+            ValidIssuer = jwtOptions.Issuer,
+            ValidateAudience = true,
+            ValidAudience = jwtOptions.Audience,
+            ValidateLifetime = true,
+            ClockSkew = TimeSpan.FromSeconds(30),
+            NameClaimType = JwtRegisteredClaimNames.Name,
+            RoleClaimType = "role"
+        };
+    });
+builder.Services.AddAuthorization();
+builder.Services.AddSingleton<IPasswordHasher<UserAccount>, PasswordHasher<UserAccount>>();
+builder.Services.AddSingleton<InMemoryUserStore>();
+builder.Services.AddSingleton(jwtOptions);
+builder.Services.AddSingleton<JwtTokenService>();
 builder.Services.AddSingleton<ProviderServiceStore>();
 
 var app = builder.Build();
+
+if (generatedDevelopmentKey)
+{
+    app.Logger.LogWarning("No Jwt:SigningKey was configured. A temporary development key was generated; tokens will be invalid after restarting the API.");
+}
 
 if (app.Environment.IsDevelopment())
 {
@@ -15,10 +90,28 @@ if (app.Environment.IsDevelopment())
     app.UseSwaggerUI();
 }
 
+app.UseAuthentication();
+app.UseAuthorization();
+
 app.MapGet("/", () => "Appointment Booking API");
+app.MapAuthEndpoints();
 
 var services = app.MapGroup("/api/providers/{providerId:guid}/services")
-    .WithTags("Provider services");
+    .WithTags("Provider services")
+    .RequireAuthorization(new AuthorizeAttribute { Roles = "Provider" })
+    .AddEndpointFilter(async (context, next) =>
+    {
+        var providerIdValue = context.HttpContext.Request.RouteValues["providerId"]?.ToString();
+        var userIdValue = context.HttpContext.User.FindFirstValue(JwtRegisteredClaimNames.Sub);
+        if (!Guid.TryParse(providerIdValue, out var providerId) ||
+            !Guid.TryParse(userIdValue, out var userId) ||
+            providerId != userId)
+        {
+            return Results.Forbid();
+        }
+
+        return await next(context);
+    });
 
 services.MapGet("", (Guid providerId, ProviderServiceStore store) =>
     Results.Ok(store.GetForProvider(providerId)))

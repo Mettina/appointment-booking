@@ -1,0 +1,37 @@
+using System.Collections.Concurrent;
+using Booking.Api.Models;
+using Microsoft.AspNetCore.Identity;
+
+namespace Booking.Api.Services;
+
+public sealed record UserAccount(
+    Guid Id,
+    string FullName,
+    string Email,
+    string Role,
+    string PasswordHash);
+
+public sealed class InMemoryUserStore(IPasswordHasher<UserAccount> passwordHasher)
+{
+    private readonly ConcurrentDictionary<string, UserAccount> _users = new(StringComparer.OrdinalIgnoreCase);
+
+    public UserAccount? Create(RegisterRequest request)
+    {
+        var email = request.Email.Trim();
+        var user = new UserAccount(
+            Guid.NewGuid(),
+            request.FullName.Trim(),
+            email,
+            request.Role.Equals("Provider", StringComparison.OrdinalIgnoreCase) ? "Provider" : "Customer",
+            string.Empty);
+        user = user with { PasswordHash = passwordHasher.HashPassword(user, request.Password) };
+
+        return _users.TryAdd(email, user) ? user : null;
+    }
+
+    public UserAccount? FindByEmail(string email) =>
+        _users.TryGetValue(email.Trim(), out var user) ? user : null;
+
+    public bool VerifyPassword(UserAccount user, string password) =>
+        passwordHasher.VerifyHashedPassword(user, user.PasswordHash, password) != PasswordVerificationResult.Failed;
+}
