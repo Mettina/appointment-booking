@@ -78,6 +78,7 @@ builder.Services.AddSingleton(jwtOptions);
 builder.Services.AddSingleton<JwtTokenService>();
 builder.Services.AddSingleton<ProviderServiceStore>();
 builder.Services.AddSingleton<WeeklyAvailabilityStore>();
+builder.Services.AddSingleton<BlockedPeriodStore>();
 
 var app = builder.Build();
 
@@ -208,5 +209,75 @@ availability.MapPut("/weekly", (
     .WithDescription("Times are recurring local times. Use a valid time-zone ID and HH:mm values; omitted days are closed.")
     .Produces<WeeklyAvailability>()
     .ProducesValidationProblem();
+
+var blockedPeriods = app.MapGroup("/api/providers/{providerId:guid}/availability/blocked-periods")
+    .WithTags("Provider availability")
+    .RequireAuthorization(new AuthorizeAttribute { Roles = "Provider" })
+    .AddEndpointFilter(async (context, next) =>
+    {
+        var providerIdValue = context.HttpContext.Request.RouteValues["providerId"]?.ToString();
+        var userIdValue = context.HttpContext.User.FindFirstValue(JwtRegisteredClaimNames.Sub);
+        if (!Guid.TryParse(providerIdValue, out var providerId) ||
+            !Guid.TryParse(userIdValue, out var userId) ||
+            providerId != userId)
+        {
+            return Results.Forbid();
+        }
+
+        return await next(context);
+    });
+
+blockedPeriods.MapGet("", (Guid providerId, BlockedPeriodStore store) =>
+    Results.Ok(store.GetForProvider(providerId)))
+    .WithSummary("List the provider's blocked periods")
+    .Produces<BlockedPeriod[]>();
+
+blockedPeriods.MapGet("/{periodId:guid}", (
+    Guid providerId,
+    Guid periodId,
+    BlockedPeriodStore store) =>
+{
+    var period = store.GetForProvider(providerId, periodId);
+    return period is null ? Results.NotFound() : Results.Ok(period);
+})
+    .WithSummary("Get a blocked period")
+    .Produces<BlockedPeriod>()
+    .Produces(StatusCodes.Status404NotFound);
+
+blockedPeriods.MapPost("", (
+    Guid providerId,
+    BlockedPeriodRequest request,
+    BlockedPeriodStore store) =>
+{
+    var errors = BlockedPeriodValidator.Validate(request);
+    if (errors.Count > 0)
+    {
+        return Results.ValidationProblem(errors);
+    }
+
+    var created = store.AddIfNotOverlapping(providerId, request);
+    if (created is null)
+    {
+        return Results.Conflict(new { message = "Blocked periods cannot overlap." });
+    }
+
+    return Results.Created(
+        $"/api/providers/{providerId}/availability/blocked-periods/{created.Id}",
+        created);
+})
+    .WithSummary("Add a date-specific unavailable period")
+    .WithDescription("Timestamps may include a time-zone offset; the API stores them in UTC.")
+    .Produces<BlockedPeriod>(StatusCodes.Status201Created)
+    .ProducesValidationProblem()
+    .Produces(StatusCodes.Status409Conflict);
+
+blockedPeriods.MapDelete("/{periodId:guid}", (
+    Guid providerId,
+    Guid periodId,
+    BlockedPeriodStore store) =>
+    store.Delete(providerId, periodId) ? Results.NoContent() : Results.NotFound())
+    .WithSummary("Remove a blocked period")
+    .Produces(StatusCodes.Status204NoContent)
+    .Produces(StatusCodes.Status404NotFound);
 
 app.Run();
