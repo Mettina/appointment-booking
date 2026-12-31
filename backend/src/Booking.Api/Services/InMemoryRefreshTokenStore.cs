@@ -41,6 +41,24 @@ public sealed class InMemoryRefreshTokenStore
         return true;
     }
 
+    public bool RevokeForUser(string token, Guid userId)
+    {
+        if (string.IsNullOrWhiteSpace(token))
+        {
+            return false;
+        }
+
+        var tokenHash = Hash(token);
+        if (!_sessions.TryGetValue(tokenHash, out var session) ||
+            session.UserId != userId ||
+            !_sessions.TryRemove(tokenHash, out _))
+        {
+            return false;
+        }
+
+        return true;
+    }
+
     private static string Hash(string token) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
 

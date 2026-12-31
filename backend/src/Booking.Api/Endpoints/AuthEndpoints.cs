@@ -87,6 +87,24 @@ public static class AuthEndpoints
             .ProducesValidationProblem()
             .Produces(StatusCodes.Status401Unauthorized);
 
+        auth.MapPost("/logout", (
+            RefreshTokenRequest request,
+            ClaimsPrincipal principal,
+            InMemoryRefreshTokenStore refreshTokens) =>
+        {
+            var idValue = principal.FindFirstValue(JwtRegisteredClaimNames.Sub);
+            if (!Guid.TryParse(idValue, out var userId) ||
+                !refreshTokens.RevokeForUser(request.RefreshToken, userId))
+            {
+                return Results.Unauthorized();
+            }
+
+            return Results.NoContent();
+        })
+            .RequireAuthorization()
+            .Produces(StatusCodes.Status204NoContent)
+            .Produces(StatusCodes.Status401Unauthorized);
+
         auth.MapGet("/me", (ClaimsPrincipal principal) =>
         {
             var idValue = principal.FindFirstValue(JwtRegisteredClaimNames.Sub);
