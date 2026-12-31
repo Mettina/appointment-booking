@@ -77,6 +77,7 @@ builder.Services.AddSingleton<InMemoryRefreshTokenStore>();
 builder.Services.AddSingleton(jwtOptions);
 builder.Services.AddSingleton<JwtTokenService>();
 builder.Services.AddSingleton<ProviderServiceStore>();
+builder.Services.AddSingleton<WeeklyAvailabilityStore>();
 
 var app = builder.Build();
 
@@ -96,6 +97,7 @@ app.UseAuthorization();
 
 app.MapGet("/", () => "Appointment Booking API");
 app.MapAuthEndpoints();
+app.MapUserEndpoints();
 
 var services = app.MapGroup("/api/providers/{providerId:guid}/services")
     .WithTags("Provider services")
@@ -161,5 +163,50 @@ services.MapDelete("/{serviceId:guid}", (Guid providerId, Guid serviceId, Provid
     store.Delete(providerId, serviceId) ? Results.NoContent() : Results.NotFound())
     .Produces(StatusCodes.Status204NoContent)
     .Produces(StatusCodes.Status404NotFound);
+
+var availability = app.MapGroup("/api/providers/{providerId:guid}/availability")
+    .WithTags("Provider availability")
+    .RequireAuthorization(new AuthorizeAttribute { Roles = "Provider" })
+    .AddEndpointFilter(async (context, next) =>
+    {
+        var providerIdValue = context.HttpContext.Request.RouteValues["providerId"]?.ToString();
+        var userIdValue = context.HttpContext.User.FindFirstValue(JwtRegisteredClaimNames.Sub);
+        if (!Guid.TryParse(providerIdValue, out var providerId) ||
+            !Guid.TryParse(userIdValue, out var userId) ||
+            providerId != userId)
+        {
+            return Results.Forbid();
+        }
+
+        return await next(context);
+    });
+
+availability.MapGet("/weekly", (Guid providerId, WeeklyAvailabilityStore store) =>
+{
+    var schedule = store.GetForProvider(providerId);
+    return schedule is null ? Results.NotFound() : Results.Ok(schedule);
+})
+    .WithSummary("Get the provider's weekly working hours")
+    .WithDescription("Times are recurring local times in the returned provider time zone.")
+    .Produces<WeeklyAvailability>()
+    .Produces(StatusCodes.Status404NotFound);
+
+availability.MapPut("/weekly", (
+    Guid providerId,
+    WeeklyAvailabilityRequest request,
+    WeeklyAvailabilityStore store) =>
+{
+    var errors = WeeklyAvailabilityValidator.Validate(request);
+    if (errors.Count > 0)
+    {
+        return Results.ValidationProblem(errors);
+    }
+
+    return Results.Ok(store.SetForProvider(providerId, request));
+})
+    .WithSummary("Replace the provider's weekly working hours")
+    .WithDescription("Times are recurring local times. Use a valid time-zone ID and HH:mm values; omitted days are closed.")
+    .Produces<WeeklyAvailability>()
+    .ProducesValidationProblem();
 
 app.Run();

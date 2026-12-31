@@ -105,7 +105,7 @@ public static class AuthEndpoints
             .Produces(StatusCodes.Status204NoContent)
             .Produces(StatusCodes.Status401Unauthorized);
 
-        auth.MapGet("/me", (ClaimsPrincipal principal) =>
+        auth.MapGet("/me", (ClaimsPrincipal principal, InMemoryUserStore users) =>
         {
             var idValue = principal.FindFirstValue(JwtRegisteredClaimNames.Sub);
             if (!Guid.TryParse(idValue, out var id))
@@ -113,17 +113,10 @@ public static class AuthEndpoints
                 return Results.Unauthorized();
             }
 
-            var fullName = principal.FindFirstValue(JwtRegisteredClaimNames.Name);
-            var email = principal.FindFirstValue(JwtRegisteredClaimNames.Email);
-            var role = principal.FindFirstValue("role");
-            if (string.IsNullOrWhiteSpace(fullName) ||
-                string.IsNullOrWhiteSpace(email) ||
-                string.IsNullOrWhiteSpace(role))
-            {
-                return Results.Unauthorized();
-            }
-
-            return Results.Ok(new AuthenticatedUser(id, fullName, email, role));
+            var user = users.FindById(id);
+            return user is null
+                ? Results.Unauthorized()
+                : Results.Ok(new AuthenticatedUser(user.Id, user.FullName, user.Email, user.Role));
         })
             .RequireAuthorization()
             .Produces<AuthenticatedUser>()

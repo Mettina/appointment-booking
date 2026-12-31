@@ -35,6 +35,23 @@ public sealed class InMemoryUserStore(IPasswordHasher<UserAccount> passwordHashe
     public UserAccount? FindById(Guid id) =>
         _users.Values.FirstOrDefault(user => user.Id == id);
 
+    public UserAccount? UpdateFullName(Guid id, string fullName)
+    {
+        var user = FindById(id);
+        while (user is not null)
+        {
+            var updated = user with { FullName = fullName.Trim() };
+            if (_users.TryUpdate(user.Email, updated, user))
+            {
+                return updated;
+            }
+
+            user = FindById(id);
+        }
+
+        return null;
+    }
+
     public bool VerifyPassword(UserAccount user, string password) =>
         passwordHasher.VerifyHashedPassword(user, user.PasswordHash, password) != PasswordVerificationResult.Failed;
 }
