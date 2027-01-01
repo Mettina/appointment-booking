@@ -43,7 +43,8 @@ public static class AppointmentEndpoints
             AppointmentStore store) =>
             UpdateProviderAppointment(
                 store.ConfirmForProvider(providerId, appointmentId, out var appointment),
-                appointment))
+                appointment,
+                "Only pending appointments can be confirmed."))
             .WithSummary("Confirm a pending appointment")
             .Produces<Appointment>()
             .Produces(StatusCodes.Status404NotFound)
@@ -55,11 +56,34 @@ public static class AppointmentEndpoints
             AppointmentStore store) =>
             UpdateProviderAppointment(
                 store.RejectForProvider(providerId, appointmentId, out var appointment),
-                appointment))
+                appointment,
+                "Only pending appointments can be rejected."))
             .WithSummary("Reject a pending appointment")
             .Produces<Appointment>()
             .Produces(StatusCodes.Status404NotFound)
             .Produces(StatusCodes.Status409Conflict);
+
+        providerAppointments.MapPost("/{appointmentId:guid}/complete", (
+            Guid providerId,
+            Guid appointmentId,
+            AppointmentStore store) =>
+            UpdateProviderAppointment(
+                store.CompleteForProvider(providerId, appointmentId, out var appointment),
+                appointment,
+                "Only confirmed appointments can be completed."))
+            .WithSummary("Mark a confirmed appointment as completed")
+            .Produces<Appointment>()
+            .Produces(StatusCodes.Status404NotFound)
+            .Produces(StatusCodes.Status409Conflict);
+
+        endpoints.MapGet("/api/providers/{providerId:guid}/reviews", (
+            Guid providerId,
+            ReviewStore store) =>
+            Results.Ok(store.GetForProvider(providerId)))
+            .AllowAnonymous()
+            .WithTags("Reviews")
+            .WithSummary("List a provider's customer reviews")
+            .Produces<Review[]>();
 
         appointments.MapPut("/{appointmentId:guid}/reschedule", (
             Guid appointmentId,
@@ -130,6 +154,54 @@ public static class AppointmentEndpoints
             .WithSummary("Reschedule your pending or confirmed appointment")
             .WithDescription("The new start time must be in UTC. The provider's availability and blocked periods are checked again.")
             .Produces<Appointment>()
+            .ProducesValidationProblem()
+            .Produces(StatusCodes.Status404NotFound)
+            .Produces(StatusCodes.Status409Conflict);
+
+        appointments.MapPost("/{appointmentId:guid}/reviews", (
+            Guid appointmentId,
+            CreateReviewRequest request,
+            ClaimsPrincipal principal,
+            AppointmentStore appointmentStore,
+            ReviewStore reviewStore) =>
+        {
+            var errors = CreateReviewRequestValidator.Validate(request);
+            if (errors.Count > 0)
+            {
+                return Results.ValidationProblem(errors);
+            }
+
+            if (!TryGetCustomerId(principal, out var customerId))
+            {
+                return Results.Unauthorized();
+            }
+
+            var appointment = appointmentStore.GetForCustomer(customerId, appointmentId);
+            if (appointment is null)
+            {
+                return Results.NotFound();
+            }
+
+            if (appointment.Status != AppointmentStatus.Completed)
+            {
+                return Results.Conflict(new
+                {
+                    message = "Only completed appointments can be reviewed."
+                });
+            }
+
+            if (!reviewStore.TryAddForAppointment(appointment, request, out var review))
+            {
+                return Results.Conflict(new
+                {
+                    message = "This appointment has already been reviewed."
+                });
+            }
+
+            return Results.Created($"/api/providers/{appointment.ProviderId}/reviews", review);
+        })
+            .WithSummary("Review a completed appointment")
+            .Produces<Review>(StatusCodes.Status201Created)
             .ProducesValidationProblem()
             .Produces(StatusCodes.Status404NotFound)
             .Produces(StatusCodes.Status409Conflict);
@@ -275,15 +347,13 @@ public static class AppointmentEndpoints
 
     private static IResult UpdateProviderAppointment(
         AppointmentUpdateResult result,
-        Appointment? appointment) =>
+        Appointment? appointment,
+        string invalidStatusMessage) =>
         result switch
         {
             AppointmentUpdateResult.Updated => Results.Ok(appointment),
             AppointmentUpdateResult.NotFound => Results.NotFound(),
-            AppointmentUpdateResult.InvalidStatus => Results.Conflict(new
-            {
-                message = "Only pending appointments can be confirmed or rejected."
-            }),
+            AppointmentUpdateResult.InvalidStatus => Results.Conflict(new { message = invalidStatusMessage }),
             _ => throw new InvalidOperationException("Unknown appointment update result.")
         };
 }

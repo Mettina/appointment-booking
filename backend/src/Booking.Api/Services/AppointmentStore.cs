@@ -64,6 +64,18 @@ public sealed class AppointmentStore
             [AppointmentStatus.Pending],
             out updatedAppointment);
 
+    public AppointmentUpdateResult CompleteForProvider(
+        Guid providerId,
+        Guid appointmentId,
+        out Appointment? updatedAppointment) =>
+        UpdateStatus(
+            appointmentId,
+            providerId,
+            isProvider: true,
+            AppointmentStatus.Completed,
+            [AppointmentStatus.Confirmed],
+            out updatedAppointment);
+
     public AppointmentUpdateResult CancelForCustomer(
         Guid customerId,
         Guid appointmentId,
