@@ -71,6 +71,22 @@ public static class AppointmentEndpoints
             .WithSummary("List appointments for the authenticated provider")
             .Produces<Appointment[]>();
 
+        providerAppointments.MapGet("/{appointmentId:guid}/history", (
+            Guid providerId,
+            Guid appointmentId,
+            AppointmentStore appointmentStore,
+            AppointmentAuditStore auditStore) =>
+        {
+            var appointment = appointmentStore.GetForProvider(providerId)
+                .FirstOrDefault(item => item.Id == appointmentId);
+            return appointment is null
+                ? Results.NotFound()
+                : Results.Ok(auditStore.GetForAppointment(appointmentId));
+        })
+            .WithSummary("Get an appointment's status history")
+            .Produces<AppointmentAuditEntry[]>()
+            .Produces(StatusCodes.Status404NotFound);
+
         providerAppointments.MapPost("/{appointmentId:guid}/confirm", (
             Guid providerId,
             Guid appointmentId,
@@ -354,6 +370,26 @@ public static class AppointmentEndpoints
             return appointment is null ? Results.NotFound() : Results.Ok(appointment);
         })
             .Produces<Appointment>()
+            .Produces(StatusCodes.Status404NotFound);
+
+        appointments.MapGet("/{appointmentId:guid}/history", (
+            Guid appointmentId,
+            ClaimsPrincipal principal,
+            AppointmentStore appointmentStore,
+            AppointmentAuditStore auditStore) =>
+        {
+            if (!TryGetCustomerId(principal, out var customerId))
+            {
+                return Results.Unauthorized();
+            }
+
+            var appointment = appointmentStore.GetForCustomer(customerId, appointmentId);
+            return appointment is null
+                ? Results.NotFound()
+                : Results.Ok(auditStore.GetForAppointment(appointmentId));
+        })
+            .WithSummary("Get your appointment's status history")
+            .Produces<AppointmentAuditEntry[]>()
             .Produces(StatusCodes.Status404NotFound);
 
         appointments.MapPost("", (

@@ -6,6 +6,12 @@ public sealed class AppointmentStore
 {
     private readonly object _lock = new();
     private readonly Dictionary<Guid, Appointment> _appointments = [];
+    private readonly AppointmentAuditStore _auditStore;
+
+    public AppointmentStore(AppointmentAuditStore auditStore)
+    {
+        _auditStore = auditStore;
+    }
 
     public Appointment[] GetForCustomer(Guid customerId)
     {
@@ -128,6 +134,14 @@ public sealed class AppointmentStore
                 EndsAtUtc = endsAtUtc
             };
             _appointments[appointmentId] = updatedAppointment;
+            _auditStore.Add(
+                appointmentId,
+                customerId,
+                "Rescheduled",
+                appointment.Status,
+                appointment.Status,
+                appointment.StartsAtUtc,
+                startsAtUtc);
             return AppointmentRescheduleResult.Updated;
         }
     }
@@ -163,6 +177,14 @@ public sealed class AppointmentStore
                 AppointmentStatus.Pending,
                 DateTimeOffset.UtcNow);
             _appointments.Add(appointment.Id, appointment);
+            _auditStore.Add(
+                appointment.Id,
+                customerId,
+                "Booked",
+                null,
+                AppointmentStatus.Pending,
+                null,
+                appointment.StartsAtUtc);
             return appointment;
         }
     }
@@ -193,6 +215,21 @@ public sealed class AppointmentStore
 
             updatedAppointment = appointment with { Status = newStatus };
             _appointments[appointmentId] = updatedAppointment;
+            _auditStore.Add(
+                appointmentId,
+                ownerId,
+                newStatus switch
+                {
+                    AppointmentStatus.Confirmed => "Confirmed",
+                    AppointmentStatus.Rejected => "Rejected",
+                    AppointmentStatus.Cancelled => "Cancelled",
+                    AppointmentStatus.Completed => "Completed",
+                    _ => "StatusChanged"
+                },
+                appointment.Status,
+                newStatus,
+                appointment.StartsAtUtc,
+                appointment.StartsAtUtc);
             return AppointmentUpdateResult.Updated;
         }
     }
