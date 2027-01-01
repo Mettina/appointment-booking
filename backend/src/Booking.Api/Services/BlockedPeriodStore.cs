@@ -7,6 +7,16 @@ public sealed class BlockedPeriodStore
     private readonly object _lock = new();
     private readonly Dictionary<Guid, BlockedPeriod> _periods = [];
 
+    public BlockedPeriod[] GetAll()
+    {
+        lock (_lock)
+        {
+            return _periods.Values
+                .OrderBy(period => period.StartsAtUtc)
+                .ToArray();
+        }
+    }
+
     public BlockedPeriod[] GetForProvider(Guid providerId)
     {
         lock (_lock)

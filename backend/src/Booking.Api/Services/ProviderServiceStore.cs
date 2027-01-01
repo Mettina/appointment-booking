@@ -7,6 +7,16 @@ public sealed class ProviderServiceStore
     private readonly object _lock = new();
     private readonly Dictionary<Guid, ProviderService> _services = [];
 
+    public ProviderService[] GetAll()
+    {
+        lock (_lock)
+        {
+            return _services.Values
+                .OrderBy(service => service.Name, StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+        }
+    }
+
     public ProviderService[] GetForProvider(Guid providerId)
     {
         lock (_lock)

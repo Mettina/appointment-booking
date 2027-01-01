@@ -9,7 +9,9 @@ public sealed record UserAccount(
     string FullName,
     string Email,
     string Role,
-    string PasswordHash);
+    string PasswordHash,
+    bool IsEmailVerified = false,
+    bool IsActive = true);
 
 public sealed class InMemoryUserStore(IPasswordHasher<UserAccount> passwordHasher)
 {
@@ -50,6 +52,49 @@ public sealed class InMemoryUserStore(IPasswordHasher<UserAccount> passwordHashe
         }
 
         return null;
+    }
+
+    public UserAccount[] GetAll() =>
+        _users.Values
+            .OrderBy(user => user.Email, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+
+    public UserAccount? UpdateActiveStatus(Guid id, bool isActive)
+    {
+        var user = FindById(id);
+        if (user is null)
+        {
+            return null;
+        }
+
+        var updated = user with { IsActive = isActive };
+        return _users.TryUpdate(user.Email, updated, user) ? updated : null;
+    }
+
+    public bool SetEmailVerified(Guid id)
+    {
+        var user = FindById(id);
+        if (user is null)
+        {
+            return false;
+        }
+
+        return _users.TryUpdate(user.Email, user with { IsEmailVerified = true }, user);
+    }
+
+    public bool ResetPassword(Guid id, string newPassword)
+    {
+        var user = FindById(id);
+        if (user is null)
+        {
+            return false;
+        }
+
+        var updated = user with
+        {
+            PasswordHash = passwordHasher.HashPassword(user, newPassword)
+        };
+        return _users.TryUpdate(user.Email, updated, user);
     }
 
     public bool VerifyPassword(UserAccount user, string password) =>

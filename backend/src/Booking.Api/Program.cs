@@ -88,6 +88,7 @@ builder.Services.AddSingleton<AppointmentStore>();
 builder.Services.AddSingleton<ReviewStore>();
 builder.Services.AddSingleton<NotificationStore>();
 builder.Services.AddSingleton<AppointmentAuditStore>();
+builder.Services.AddSingleton<AssistantService>();
 
 var app = builder.Build();
 
@@ -109,6 +110,7 @@ app.MapGet("/", () => "Appointment Booking API");
 app.MapAuthEndpoints();
 app.MapUserEndpoints();
 app.MapAppointmentEndpoints();
+app.MapAssistantEndpoints();
 
 var services = app.MapGroup("/api/providers/{providerId:guid}/services")
     .WithTags("Provider services")

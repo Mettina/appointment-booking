@@ -7,6 +7,16 @@ public sealed class WeeklyAvailabilityStore
     private readonly object _lock = new();
     private readonly Dictionary<Guid, WeeklyAvailability> _schedules = [];
 
+    public WeeklyAvailability[] GetAll()
+    {
+        lock (_lock)
+        {
+            return _schedules.Values
+                .OrderBy(schedule => schedule.ProviderId)
+                .ToArray();
+        }
+    }
+
     public WeeklyAvailability? GetForProvider(Guid providerId)
     {
         lock (_lock)
