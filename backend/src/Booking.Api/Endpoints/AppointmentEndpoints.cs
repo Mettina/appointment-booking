@@ -15,6 +15,79 @@ public static class AppointmentEndpoints
             .WithTags("Appointments")
             .RequireAuthorization(new AuthorizeAttribute { Roles = "Customer" });
 
+        var providerAppointments = endpoints.MapGroup("/api/providers/{providerId:guid}/appointments")
+            .WithTags("Appointments")
+            .RequireAuthorization(new AuthorizeAttribute { Roles = "Provider" })
+            .AddEndpointFilter(async (context, next) =>
+            {
+                var providerIdValue = context.HttpContext.Request.RouteValues["providerId"]?.ToString();
+                var userIdValue = context.HttpContext.User.FindFirstValue(JwtRegisteredClaimNames.Sub);
+                if (!Guid.TryParse(providerIdValue, out var providerId) ||
+                    !Guid.TryParse(userIdValue, out var userId) ||
+                    providerId != userId)
+                {
+                    return Results.Forbid();
+                }
+
+                return await next(context);
+            });
+
+        providerAppointments.MapGet("", (Guid providerId, AppointmentStore store) =>
+            Results.Ok(store.GetForProvider(providerId)))
+            .WithSummary("List appointments for the authenticated provider")
+            .Produces<Appointment[]>();
+
+        providerAppointments.MapPost("/{appointmentId:guid}/confirm", (
+            Guid providerId,
+            Guid appointmentId,
+            AppointmentStore store) =>
+            UpdateProviderAppointment(
+                store.ConfirmForProvider(providerId, appointmentId, out var appointment),
+                appointment))
+            .WithSummary("Confirm a pending appointment")
+            .Produces<Appointment>()
+            .Produces(StatusCodes.Status404NotFound)
+            .Produces(StatusCodes.Status409Conflict);
+
+        providerAppointments.MapPost("/{appointmentId:guid}/reject", (
+            Guid providerId,
+            Guid appointmentId,
+            AppointmentStore store) =>
+            UpdateProviderAppointment(
+                store.RejectForProvider(providerId, appointmentId, out var appointment),
+                appointment))
+            .WithSummary("Reject a pending appointment")
+            .Produces<Appointment>()
+            .Produces(StatusCodes.Status404NotFound)
+            .Produces(StatusCodes.Status409Conflict);
+
+        appointments.MapPost("/{appointmentId:guid}/cancel", (
+            Guid appointmentId,
+            ClaimsPrincipal principal,
+            AppointmentStore store) =>
+        {
+            if (!TryGetCustomerId(principal, out var customerId))
+            {
+                return Results.Unauthorized();
+            }
+
+            var result = store.CancelForCustomer(customerId, appointmentId, out var appointment);
+            return result switch
+            {
+                AppointmentUpdateResult.Updated => Results.Ok(appointment),
+                AppointmentUpdateResult.NotFound => Results.NotFound(),
+                AppointmentUpdateResult.InvalidStatus => Results.Conflict(new
+                {
+                    message = "Only pending or confirmed appointments can be cancelled."
+                }),
+                _ => throw new InvalidOperationException("Unknown appointment update result.")
+            };
+        })
+            .WithSummary("Cancel your pending or confirmed appointment")
+            .Produces<Appointment>()
+            .Produces(StatusCodes.Status404NotFound)
+            .Produces(StatusCodes.Status409Conflict);
+
         appointments.MapGet("/me", (ClaimsPrincipal principal, AppointmentStore store) =>
         {
             if (!TryGetCustomerId(principal, out var customerId))
@@ -120,4 +193,18 @@ public static class AppointmentEndpoints
 
     private static bool TryGetCustomerId(ClaimsPrincipal principal, out Guid customerId) =>
         Guid.TryParse(principal.FindFirstValue(JwtRegisteredClaimNames.Sub), out customerId);
+
+    private static IResult UpdateProviderAppointment(
+        AppointmentUpdateResult result,
+        Appointment? appointment) =>
+        result switch
+        {
+            AppointmentUpdateResult.Updated => Results.Ok(appointment),
+            AppointmentUpdateResult.NotFound => Results.NotFound(),
+            AppointmentUpdateResult.InvalidStatus => Results.Conflict(new
+            {
+                message = "Only pending appointments can be confirmed or rejected."
+            }),
+            _ => throw new InvalidOperationException("Unknown appointment update result.")
+        };
 }

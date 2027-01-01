@@ -29,6 +29,53 @@ public sealed class AppointmentStore
         }
     }
 
+    public Appointment[] GetForProvider(Guid providerId)
+    {
+        lock (_lock)
+        {
+            return _appointments.Values
+                .Where(appointment => appointment.ProviderId == providerId)
+                .OrderBy(appointment => appointment.StartsAtUtc)
+                .ToArray();
+        }
+    }
+
+    public AppointmentUpdateResult ConfirmForProvider(
+        Guid providerId,
+        Guid appointmentId,
+        out Appointment? updatedAppointment) =>
+        UpdateStatus(
+            appointmentId,
+            providerId,
+            isProvider: true,
+            AppointmentStatus.Confirmed,
+            [AppointmentStatus.Pending],
+            out updatedAppointment);
+
+    public AppointmentUpdateResult RejectForProvider(
+        Guid providerId,
+        Guid appointmentId,
+        out Appointment? updatedAppointment) =>
+        UpdateStatus(
+            appointmentId,
+            providerId,
+            isProvider: true,
+            AppointmentStatus.Rejected,
+            [AppointmentStatus.Pending],
+            out updatedAppointment);
+
+    public AppointmentUpdateResult CancelForCustomer(
+        Guid customerId,
+        Guid appointmentId,
+        out Appointment? updatedAppointment) =>
+        UpdateStatus(
+            appointmentId,
+            customerId,
+            isProvider: false,
+            AppointmentStatus.Cancelled,
+            [AppointmentStatus.Pending, AppointmentStatus.Confirmed],
+            out updatedAppointment);
+
     public Appointment? TryBook(
         Guid customerId,
         Guid providerId,
@@ -38,6 +85,7 @@ public sealed class AppointmentStore
     {
         lock (_lock)
         {
+            // Keep conflict detection and insertion atomic so concurrent bookings cannot overlap.
             var overlaps = _appointments.Values.Any(appointment =>
                 appointment.ProviderId == providerId &&
                 appointment.Status is AppointmentStatus.Pending or AppointmentStatus.Confirmed &&
@@ -62,4 +110,41 @@ public sealed class AppointmentStore
             return appointment;
         }
     }
+
+    private AppointmentUpdateResult UpdateStatus(
+        Guid appointmentId,
+        Guid ownerId,
+        bool isProvider,
+        AppointmentStatus newStatus,
+        AppointmentStatus[] allowedCurrentStatuses,
+        out Appointment? updatedAppointment)
+    {
+        lock (_lock)
+        {
+            // Check ownership and allowed status in the same critical section as the update.
+            if (!_appointments.TryGetValue(appointmentId, out var appointment) ||
+                (isProvider ? appointment.ProviderId : appointment.CustomerId) != ownerId)
+            {
+                updatedAppointment = null;
+                return AppointmentUpdateResult.NotFound;
+            }
+
+            if (!allowedCurrentStatuses.Contains(appointment.Status))
+            {
+                updatedAppointment = null;
+                return AppointmentUpdateResult.InvalidStatus;
+            }
+
+            updatedAppointment = appointment with { Status = newStatus };
+            _appointments[appointmentId] = updatedAppointment;
+            return AppointmentUpdateResult.Updated;
+        }
+    }
+}
+
+public enum AppointmentUpdateResult
+{
+    Updated,
+    NotFound,
+    InvalidStatus
 }
