@@ -11,6 +11,40 @@ public static class AppointmentEndpoints
 {
     public static IEndpointRouteBuilder MapAppointmentEndpoints(this IEndpointRouteBuilder endpoints)
     {
+        var notifications = endpoints.MapGroup("/api/notifications")
+            .WithTags("Notifications")
+            .RequireAuthorization();
+
+        notifications.MapGet("/me", (
+            ClaimsPrincipal principal,
+            NotificationStore store) =>
+        {
+            if (!TryGetUserId(principal, out var userId))
+            {
+                return Results.Unauthorized();
+            }
+
+            return Results.Ok(store.GetForUser(userId));
+        })
+            .Produces<AppNotification[]>()
+            .Produces(StatusCodes.Status401Unauthorized);
+
+        notifications.MapPost("/{notificationId:guid}/read", (
+            Guid notificationId,
+            ClaimsPrincipal principal,
+            NotificationStore store) =>
+        {
+            if (!TryGetUserId(principal, out var userId))
+            {
+                return Results.Unauthorized();
+            }
+
+            var notification = store.MarkRead(userId, notificationId);
+            return notification is null ? Results.NotFound() : Results.Ok(notification);
+        })
+            .Produces<AppNotification>()
+            .Produces(StatusCodes.Status404NotFound);
+
         var appointments = endpoints.MapGroup("/api/appointments")
             .WithTags("Appointments")
             .RequireAuthorization(new AuthorizeAttribute { Roles = "Customer" });
@@ -40,11 +74,23 @@ public static class AppointmentEndpoints
         providerAppointments.MapPost("/{appointmentId:guid}/confirm", (
             Guid providerId,
             Guid appointmentId,
-            AppointmentStore store) =>
-            UpdateProviderAppointment(
-                store.ConfirmForProvider(providerId, appointmentId, out var appointment),
+            AppointmentStore store,
+            NotificationStore notifications) =>
+        {
+            var result = store.ConfirmForProvider(providerId, appointmentId, out var appointment);
+            if (result == AppointmentUpdateResult.Updated && appointment is not null)
+            {
+                notifications.Add(
+                    appointment.CustomerId,
+                    appointment.Id,
+                    "AppointmentConfirmed",
+                    "Your appointment has been confirmed.");
+            }
+            return UpdateProviderAppointment(
+                result,
                 appointment,
-                "Only pending appointments can be confirmed."))
+                "Only pending appointments can be confirmed.");
+        })
             .WithSummary("Confirm a pending appointment")
             .Produces<Appointment>()
             .Produces(StatusCodes.Status404NotFound)
@@ -53,11 +99,23 @@ public static class AppointmentEndpoints
         providerAppointments.MapPost("/{appointmentId:guid}/reject", (
             Guid providerId,
             Guid appointmentId,
-            AppointmentStore store) =>
-            UpdateProviderAppointment(
-                store.RejectForProvider(providerId, appointmentId, out var appointment),
+            AppointmentStore store,
+            NotificationStore notifications) =>
+        {
+            var result = store.RejectForProvider(providerId, appointmentId, out var appointment);
+            if (result == AppointmentUpdateResult.Updated && appointment is not null)
+            {
+                notifications.Add(
+                    appointment.CustomerId,
+                    appointment.Id,
+                    "AppointmentRejected",
+                    "Your appointment has been rejected.");
+            }
+            return UpdateProviderAppointment(
+                result,
                 appointment,
-                "Only pending appointments can be rejected."))
+                "Only pending appointments can be rejected.");
+        })
             .WithSummary("Reject a pending appointment")
             .Produces<Appointment>()
             .Produces(StatusCodes.Status404NotFound)
@@ -66,11 +124,23 @@ public static class AppointmentEndpoints
         providerAppointments.MapPost("/{appointmentId:guid}/complete", (
             Guid providerId,
             Guid appointmentId,
-            AppointmentStore store) =>
-            UpdateProviderAppointment(
-                store.CompleteForProvider(providerId, appointmentId, out var appointment),
+            AppointmentStore store,
+            NotificationStore notifications) =>
+        {
+            var result = store.CompleteForProvider(providerId, appointmentId, out var appointment);
+            if (result == AppointmentUpdateResult.Updated && appointment is not null)
+            {
+                notifications.Add(
+                    appointment.CustomerId,
+                    appointment.Id,
+                    "AppointmentCompleted",
+                    "Your appointment has been completed. You can now leave a review.");
+            }
+            return UpdateProviderAppointment(
+                result,
                 appointment,
-                "Only confirmed appointments can be completed."))
+                "Only confirmed appointments can be completed.");
+        })
             .WithSummary("Mark a confirmed appointment as completed")
             .Produces<Appointment>()
             .Produces(StatusCodes.Status404NotFound)
@@ -91,7 +161,8 @@ public static class AppointmentEndpoints
             ClaimsPrincipal principal,
             WeeklyAvailabilityStore availability,
             BlockedPeriodStore blockedPeriods,
-            AppointmentStore store) =>
+            AppointmentStore store,
+            NotificationStore notifications) =>
         {
             var errors = RescheduleAppointmentRequestValidator.Validate(request);
             if (errors.Count > 0)
@@ -136,6 +207,14 @@ public static class AppointmentEndpoints
                 request.StartsAtUtc,
                 endsAtUtc,
                 out var updatedAppointment);
+            if (result == AppointmentRescheduleResult.Updated && updatedAppointment is not null)
+            {
+                notifications.Add(
+                    updatedAppointment.ProviderId,
+                    updatedAppointment.Id,
+                    "AppointmentRescheduled",
+                    "A customer rescheduled an appointment.");
+            }
             return result switch
             {
                 AppointmentRescheduleResult.Updated => Results.Ok(updatedAppointment),
@@ -163,7 +242,8 @@ public static class AppointmentEndpoints
             CreateReviewRequest request,
             ClaimsPrincipal principal,
             AppointmentStore appointmentStore,
-            ReviewStore reviewStore) =>
+            ReviewStore reviewStore,
+            NotificationStore notifications) =>
         {
             var errors = CreateReviewRequestValidator.Validate(request);
             if (errors.Count > 0)
@@ -198,6 +278,12 @@ public static class AppointmentEndpoints
                 });
             }
 
+            notifications.Add(
+                appointment.ProviderId,
+                appointment.Id,
+                "AppointmentReviewed",
+                $"A customer left a {request.Rating}-star review.");
+
             return Results.Created($"/api/providers/{appointment.ProviderId}/reviews", review);
         })
             .WithSummary("Review a completed appointment")
@@ -209,7 +295,8 @@ public static class AppointmentEndpoints
         appointments.MapPost("/{appointmentId:guid}/cancel", (
             Guid appointmentId,
             ClaimsPrincipal principal,
-            AppointmentStore store) =>
+            AppointmentStore store,
+            NotificationStore notifications) =>
         {
             if (!TryGetCustomerId(principal, out var customerId))
             {
@@ -217,6 +304,14 @@ public static class AppointmentEndpoints
             }
 
             var result = store.CancelForCustomer(customerId, appointmentId, out var appointment);
+            if (result == AppointmentUpdateResult.Updated && appointment is not null)
+            {
+                notifications.Add(
+                    appointment.ProviderId,
+                    appointment.Id,
+                    "AppointmentCancelled",
+                    "A customer cancelled an appointment.");
+            }
             return result switch
             {
                 AppointmentUpdateResult.Updated => Results.Ok(appointment),
@@ -267,7 +362,8 @@ public static class AppointmentEndpoints
             ProviderServiceStore services,
             WeeklyAvailabilityStore availability,
             BlockedPeriodStore blockedPeriods,
-            AppointmentStore store) =>
+            AppointmentStore store,
+            NotificationStore notifications) =>
         {
             var errors = BookAppointmentRequestValidator.Validate(request);
             if (errors.Count > 0)
@@ -312,9 +408,22 @@ public static class AppointmentEndpoints
                 request.ServiceId,
                 startsAtUtc,
                 endsAtUtc);
-            return appointment is null
-                ? Results.Conflict(new { message = "Requested time is no longer available." })
-                : Results.Created($"/api/appointments/me", appointment);
+            if (appointment is null)
+            {
+                return Results.Conflict(new { message = "Requested time is no longer available." });
+            }
+
+            notifications.Add(
+                appointment.ProviderId,
+                appointment.Id,
+                "AppointmentBooked",
+                "A customer booked a new appointment.");
+            notifications.Add(
+                appointment.CustomerId,
+                appointment.Id,
+                "AppointmentBooked",
+                "Your appointment request was submitted.");
+            return Results.Created($"/api/appointments/me", appointment);
         })
             .Produces<Appointment>(StatusCodes.Status201Created)
             .ProducesValidationProblem()
@@ -326,6 +435,9 @@ public static class AppointmentEndpoints
 
     private static bool TryGetCustomerId(ClaimsPrincipal principal, out Guid customerId) =>
         Guid.TryParse(principal.FindFirstValue(JwtRegisteredClaimNames.Sub), out customerId);
+
+    private static bool TryGetUserId(ClaimsPrincipal principal, out Guid userId) =>
+        Guid.TryParse(principal.FindFirstValue(JwtRegisteredClaimNames.Sub), out userId);
 
     private static bool FitsWorkingHours(
         WeeklyAvailability schedule,

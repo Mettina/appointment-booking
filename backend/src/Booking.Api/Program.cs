@@ -86,6 +86,7 @@ builder.Services.AddSingleton<WeeklyAvailabilityStore>();
 builder.Services.AddSingleton<BlockedPeriodStore>();
 builder.Services.AddSingleton<AppointmentStore>();
 builder.Services.AddSingleton<ReviewStore>();
+builder.Services.AddSingleton<NotificationStore>();
 
 var app = builder.Build();
 
