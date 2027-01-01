@@ -4,9 +4,29 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using Booking.Api.Endpoints;
+using Booking.Api.Endpoints.Appointments;
+using Booking.Api.Endpoints.Authentication;
+using Booking.Api.Endpoints.Users;
+using Booking.Api.Endpoints.Security;
+using Booking.Api.Endpoints.Administration;
+using Booking.Api.Endpoints.AI;
+using Booking.Api.Endpoints.Notifications;
 using Booking.Api.Models;
+using Booking.Api.Models.Authentication;
+using Booking.Api.Models.Availability;
+using Booking.Api.Models.Providers;
 using Booking.Api.Services;
+using Booking.Api.Services.Administration;
+using Booking.Api.Services.AI;
+using Booking.Api.Services.Appointments;
+using Booking.Api.Services.Authentication;
+using Booking.Api.Services.Audit;
+using Booking.Api.Services.Availability;
+using Booking.Api.Services.Providers;
+using Booking.Api.Services.RefreshTokens;
+using Booking.Api.Services.Reviews;
+using Booking.Api.Services.Security;
+using Booking.Api.Services.Notifications;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Identity;
@@ -79,6 +99,7 @@ builder.Services.AddAuthorization();
 builder.Services.AddSingleton<IPasswordHasher<UserAccount>, PasswordHasher<UserAccount>>();
 builder.Services.AddSingleton<InMemoryUserStore>();
 builder.Services.AddSingleton<InMemoryRefreshTokenStore>();
+builder.Services.AddSingleton<AccountActionTokenStore>();
 builder.Services.AddSingleton(jwtOptions);
 builder.Services.AddSingleton<JwtTokenService>();
 builder.Services.AddSingleton<ProviderServiceStore>();
@@ -91,6 +112,17 @@ builder.Services.AddSingleton<AppointmentAuditStore>();
 builder.Services.AddSingleton<AssistantService>();
 
 var app = builder.Build();
+
+var adminEmail = builder.Configuration["Admin:Email"];
+var adminPassword = builder.Configuration["Admin:Password"];
+if (!string.IsNullOrWhiteSpace(adminEmail) && !string.IsNullOrWhiteSpace(adminPassword))
+{
+    var users = app.Services.GetRequiredService<InMemoryUserStore>();
+    users.CreateAdmin(
+        builder.Configuration["Admin:FullName"] ?? "Administrator",
+        adminEmail,
+        adminPassword);
+}
 
 if (generatedDevelopmentKey)
 {
@@ -111,6 +143,8 @@ app.MapAuthEndpoints();
 app.MapUserEndpoints();
 app.MapAppointmentEndpoints();
 app.MapAssistantEndpoints();
+app.MapAdminEndpoints();
+app.MapNotificationEndpoints();
 
 var services = app.MapGroup("/api/providers/{providerId:guid}/services")
     .WithTags("Provider services")
