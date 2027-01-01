@@ -76,6 +76,50 @@ public sealed class AppointmentStore
             [AppointmentStatus.Pending, AppointmentStatus.Confirmed],
             out updatedAppointment);
 
+    public AppointmentRescheduleResult TryRescheduleForCustomer(
+        Guid customerId,
+        Guid appointmentId,
+        DateTimeOffset startsAtUtc,
+        DateTimeOffset endsAtUtc,
+        out Appointment? updatedAppointment)
+    {
+        lock (_lock)
+        {
+            if (!_appointments.TryGetValue(appointmentId, out var appointment) ||
+                appointment.CustomerId != customerId)
+            {
+                updatedAppointment = null;
+                return AppointmentRescheduleResult.NotFound;
+            }
+
+            if (appointment.Status is not (AppointmentStatus.Pending or AppointmentStatus.Confirmed))
+            {
+                updatedAppointment = null;
+                return AppointmentRescheduleResult.InvalidStatus;
+            }
+
+            var overlaps = _appointments.Values.Any(existing =>
+                existing.Id != appointmentId &&
+                existing.ProviderId == appointment.ProviderId &&
+                existing.Status is AppointmentStatus.Pending or AppointmentStatus.Confirmed &&
+                startsAtUtc < existing.EndsAtUtc &&
+                endsAtUtc > existing.StartsAtUtc);
+            if (overlaps)
+            {
+                updatedAppointment = null;
+                return AppointmentRescheduleResult.Conflict;
+            }
+
+            updatedAppointment = appointment with
+            {
+                StartsAtUtc = startsAtUtc,
+                EndsAtUtc = endsAtUtc
+            };
+            _appointments[appointmentId] = updatedAppointment;
+            return AppointmentRescheduleResult.Updated;
+        }
+    }
+
     public Appointment? TryBook(
         Guid customerId,
         Guid providerId,
@@ -147,4 +191,12 @@ public enum AppointmentUpdateResult
     Updated,
     NotFound,
     InvalidStatus
+}
+
+public enum AppointmentRescheduleResult
+{
+    Updated,
+    NotFound,
+    InvalidStatus,
+    Conflict
 }

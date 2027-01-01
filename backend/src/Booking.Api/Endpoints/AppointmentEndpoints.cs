@@ -61,6 +61,79 @@ public static class AppointmentEndpoints
             .Produces(StatusCodes.Status404NotFound)
             .Produces(StatusCodes.Status409Conflict);
 
+        appointments.MapPut("/{appointmentId:guid}/reschedule", (
+            Guid appointmentId,
+            RescheduleAppointmentRequest request,
+            ClaimsPrincipal principal,
+            WeeklyAvailabilityStore availability,
+            BlockedPeriodStore blockedPeriods,
+            AppointmentStore store) =>
+        {
+            var errors = RescheduleAppointmentRequestValidator.Validate(request);
+            if (errors.Count > 0)
+            {
+                return Results.ValidationProblem(errors);
+            }
+
+            if (!TryGetCustomerId(principal, out var customerId))
+            {
+                return Results.Unauthorized();
+            }
+
+            var appointment = store.GetForCustomer(customerId, appointmentId);
+            if (appointment is null)
+            {
+                return Results.NotFound();
+            }
+
+            var schedule = availability.GetForProvider(appointment.ProviderId);
+            if (schedule is null)
+            {
+                return Results.Conflict(new { message = "Provider has not configured weekly availability." });
+            }
+
+            var duration = appointment.EndsAtUtc - appointment.StartsAtUtc;
+            var endsAtUtc = request.StartsAtUtc.Add(duration);
+            if (!FitsWorkingHours(schedule, request.StartsAtUtc, endsAtUtc))
+            {
+                return Results.Conflict(new { message = "Requested time is outside the provider's working hours." });
+            }
+
+            var conflictsWithBlockedPeriod = blockedPeriods.GetForProvider(appointment.ProviderId)
+                .Any(period => request.StartsAtUtc < period.EndsAtUtc && endsAtUtc > period.StartsAtUtc);
+            if (conflictsWithBlockedPeriod)
+            {
+                return Results.Conflict(new { message = "Requested time overlaps a provider blocked period." });
+            }
+
+            var result = store.TryRescheduleForCustomer(
+                customerId,
+                appointmentId,
+                request.StartsAtUtc,
+                endsAtUtc,
+                out var updatedAppointment);
+            return result switch
+            {
+                AppointmentRescheduleResult.Updated => Results.Ok(updatedAppointment),
+                AppointmentRescheduleResult.NotFound => Results.NotFound(),
+                AppointmentRescheduleResult.InvalidStatus => Results.Conflict(new
+                {
+                    message = "Only pending or confirmed appointments can be rescheduled."
+                }),
+                AppointmentRescheduleResult.Conflict => Results.Conflict(new
+                {
+                    message = "Requested time is no longer available."
+                }),
+                _ => throw new InvalidOperationException("Unknown appointment reschedule result.")
+            };
+        })
+            .WithSummary("Reschedule your pending or confirmed appointment")
+            .WithDescription("The new start time must be in UTC. The provider's availability and blocked periods are checked again.")
+            .Produces<Appointment>()
+            .ProducesValidationProblem()
+            .Produces(StatusCodes.Status404NotFound)
+            .Produces(StatusCodes.Status409Conflict);
+
         appointments.MapPost("/{appointmentId:guid}/cancel", (
             Guid appointmentId,
             ClaimsPrincipal principal,
@@ -149,19 +222,7 @@ public static class AppointmentEndpoints
 
             var startsAtUtc = request.StartsAtUtc;
             var endsAtUtc = startsAtUtc.AddMinutes(service.DurationMinutes);
-            var timeZone = TimeZoneInfo.FindSystemTimeZoneById(schedule.TimeZoneId);
-            var localStart = TimeZoneInfo.ConvertTime(startsAtUtc, timeZone);
-            var localEnd = TimeZoneInfo.ConvertTime(endsAtUtc, timeZone);
-            var fitsWorkingHours = localStart.Date == localEnd.Date &&
-                schedule.Windows.Any(window =>
-                    Enum.TryParse<DayOfWeek>(window.Day, true, out var day) &&
-                    day == localStart.DayOfWeek &&
-                    TimeOnly.TryParseExact(window.StartTime, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var windowStart) &&
-                    TimeOnly.TryParseExact(window.EndTime, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var windowEnd) &&
-                    TimeOnly.FromDateTime(localStart.DateTime) >= windowStart &&
-                    TimeOnly.FromDateTime(localEnd.DateTime) <= windowEnd);
-
-            if (!fitsWorkingHours)
+            if (!FitsWorkingHours(schedule, startsAtUtc, endsAtUtc))
             {
                 return Results.Conflict(new { message = "Requested time is outside the provider's working hours." });
             }
@@ -193,6 +254,24 @@ public static class AppointmentEndpoints
 
     private static bool TryGetCustomerId(ClaimsPrincipal principal, out Guid customerId) =>
         Guid.TryParse(principal.FindFirstValue(JwtRegisteredClaimNames.Sub), out customerId);
+
+    private static bool FitsWorkingHours(
+        WeeklyAvailability schedule,
+        DateTimeOffset startsAtUtc,
+        DateTimeOffset endsAtUtc)
+    {
+        var timeZone = TimeZoneInfo.FindSystemTimeZoneById(schedule.TimeZoneId);
+        var localStart = TimeZoneInfo.ConvertTime(startsAtUtc, timeZone);
+        var localEnd = TimeZoneInfo.ConvertTime(endsAtUtc, timeZone);
+        return localStart.Date == localEnd.Date &&
+            schedule.Windows.Any(window =>
+                Enum.TryParse<DayOfWeek>(window.Day, true, out var day) &&
+                day == localStart.DayOfWeek &&
+                TimeOnly.TryParseExact(window.StartTime, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var windowStart) &&
+                TimeOnly.TryParseExact(window.EndTime, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var windowEnd) &&
+                TimeOnly.FromDateTime(localStart.DateTime) >= windowStart &&
+                TimeOnly.FromDateTime(localEnd.DateTime) <= windowEnd);
+    }
 
     private static IResult UpdateProviderAppointment(
         AppointmentUpdateResult result,

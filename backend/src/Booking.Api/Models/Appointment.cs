@@ -14,6 +14,8 @@ public sealed record BookAppointmentRequest(
     Guid ServiceId,
     DateTimeOffset StartsAtUtc);
 
+public sealed record RescheduleAppointmentRequest(DateTimeOffset StartsAtUtc);
+
 public sealed record Appointment(
     Guid Id,
     Guid CustomerId,
