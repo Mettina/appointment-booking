@@ -6,10 +6,10 @@ using Booking.Api.Models.Audit;
 using Booking.Api.Models.Availability;
 using Booking.Api.Models.Providers;
 using Booking.Api.Models.Reviews;
+using Booking.Application.Providers;
 using Booking.Api.Services.Appointments;
 using Booking.Api.Services.Audit;
 using Booking.Api.Services.Availability;
-using Booking.Api.Services.Providers;
 using Booking.Api.Services.Reviews;
 using Booking.Api.Services.Notifications;
 using Microsoft.AspNetCore.Authorization;
@@ -367,14 +367,15 @@ public static class AppointmentEndpoints
             .Produces<AppointmentAuditEntry[]>()
             .Produces(StatusCodes.Status404NotFound);
 
-        appointments.MapPost("", (
+        appointments.MapPost("", async (
             BookAppointmentRequest request,
             ClaimsPrincipal principal,
-            ProviderServiceStore services,
+            IProviderServiceCatalog services,
             WeeklyAvailabilityStore availability,
             BlockedPeriodStore blockedPeriods,
             AppointmentStore store,
-            NotificationDispatcher notifications) =>
+            NotificationDispatcher notifications,
+            CancellationToken cancellationToken) =>
         {
             var errors = BookAppointmentRequestValidator.Validate(request);
             if (errors.Count > 0)
@@ -387,7 +388,10 @@ public static class AppointmentEndpoints
                 return Results.Unauthorized();
             }
 
-            var service = services.GetForProvider(request.ProviderId, request.ServiceId);
+            var service = await services.GetForProviderAsync(
+                request.ProviderId,
+                request.ServiceId,
+                cancellationToken);
             if (service is null)
             {
                 return Results.NotFound(new { message = "Provider service was not found." });

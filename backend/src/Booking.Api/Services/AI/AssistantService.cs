@@ -2,19 +2,21 @@ using System.Globalization;
 using Booking.Api.Models.AI;
 using Booking.Api.Models.Appointments;
 using Booking.Api.Models.Providers;
+using Booking.Application.Providers;
 using Booking.Api.Services.Appointments;
 using Booking.Api.Services.Availability;
-using Booking.Api.Services.Providers;
 
 namespace Booking.Api.Services.AI;
 
 public sealed class AssistantService(
-    ProviderServiceStore services,
+    IProviderServiceCatalog services,
     WeeklyAvailabilityStore availability,
     BlockedPeriodStore blockedPeriods,
     AppointmentStore appointments)
 {
-    public AssistantResponse Search(AssistantRequest request)
+    public async Task<AssistantResponse> SearchAsync(
+        AssistantRequest request,
+        CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(request.Message))
         {
@@ -24,7 +26,17 @@ public sealed class AssistantService(
                 []);
         }
 
-        var allServices = services.GetAll();
+        var allServices = (await services.GetAllServicesAsync(cancellationToken))
+            .Select(service => new ProviderService(
+                service.Id,
+                service.ProviderId,
+                service.CategoryId,
+                service.CategoryName,
+                service.Name,
+                service.Description,
+                service.DurationMinutes,
+                service.Price))
+            .ToArray();
         var words = request.Message
             .Split([' ', ',', '.', '?', '!'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Select(word => word.Trim().Trim('"').ToLowerInvariant())

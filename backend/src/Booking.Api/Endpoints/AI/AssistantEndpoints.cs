@@ -36,7 +36,7 @@ public static class AssistantEndpoints
                 });
             }
 
-            var searchResults = service.Search(request);
+            var searchResults = await service.SearchAsync(request, cancellationToken);
             if (!openAi.IsConfigured)
             {
                 return Results.Ok(searchResults with

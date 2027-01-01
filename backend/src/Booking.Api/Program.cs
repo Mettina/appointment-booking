@@ -11,10 +11,12 @@ using Booking.Api.Endpoints.Security;
 using Booking.Api.Endpoints.Administration;
 using Booking.Api.Endpoints.AI;
 using Booking.Api.Endpoints.Notifications;
+using Booking.Api.Endpoints.Providers;
+using Booking.Application.Categories;
+using Booking.Application.Providers;
 using Booking.Api.Models;
 using Booking.Api.Models.Authentication;
 using Booking.Api.Models.Availability;
-using Booking.Api.Models.Providers;
 using Booking.Api.Services;
 using Booking.Api.Services.Administration;
 using Booking.Api.Services.AI;
@@ -22,7 +24,6 @@ using Booking.Api.Services.Appointments;
 using Booking.Api.Services.Authentication;
 using Booking.Api.Services.Audit;
 using Booking.Api.Services.Availability;
-using Booking.Api.Services.Providers;
 using Booking.Api.Services.RefreshTokens;
 using Booking.Api.Services.Reviews;
 using Booking.Api.Services.Security;
@@ -31,6 +32,8 @@ using Booking.Api.Services.Email;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Identity;
+using FluentValidation;
+using Booking.Infrastructure.Catalog;
 using Microsoft.OpenApi;
 using Microsoft.IdentityModel.Tokens;
 using Serilog;
@@ -144,13 +147,18 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
         };
     });
 builder.Services.AddAuthorization();
+builder.Services.AddProblemDetails();
+builder.Services.AddSingleton<InMemoryCatalog>();
+builder.Services.AddSingleton<ICategoryService>(services => services.GetRequiredService<InMemoryCatalog>());
+builder.Services.AddSingleton<IProviderServiceCatalog>(services => services.GetRequiredService<InMemoryCatalog>());
+builder.Services.AddValidatorsFromAssemblyContaining<CreateCategoryRequestValidator>();
+builder.Services.AddValidatorsFromAssemblyContaining<RegisterRequestValidator>();
 builder.Services.AddSingleton<IPasswordHasher<UserAccount>, PasswordHasher<UserAccount>>();
 builder.Services.AddSingleton<InMemoryUserStore>();
 builder.Services.AddSingleton<InMemoryRefreshTokenStore>();
 builder.Services.AddSingleton<AccountActionTokenStore>();
 builder.Services.AddSingleton(jwtOptions);
 builder.Services.AddSingleton<JwtTokenService>();
-builder.Services.AddSingleton<ProviderServiceStore>();
 builder.Services.AddSingleton<WeeklyAvailabilityStore>();
 builder.Services.AddSingleton<BlockedPeriodStore>();
 builder.Services.AddSingleton<AppointmentStore>();
@@ -162,12 +170,14 @@ builder.Services.AddSingleton<EmailNotificationQueue>();
 builder.Services.AddSingleton<NotificationDispatcher>();
 builder.Services.AddHostedService<EmailNotificationWorker>();
 builder.Services.AddSingleton<AppointmentAuditStore>();
-builder.Services.AddSingleton<AssistantService>();
+builder.Services.AddScoped<AssistantService>();
 builder.Services.AddHttpClient<OpenAiAssistantService>(client =>
     client.Timeout = TimeSpan.FromSeconds(20));
 builder.Services.AddSingleton(openAiOptions);
 
 var app = builder.Build();
+app.UseExceptionHandler();
+app.UseStatusCodePages();
 
 var adminEmail = builder.Configuration["Admin:Email"];
 var adminPassword = builder.Configuration["Admin:Password"];
@@ -201,71 +211,8 @@ app.MapAppointmentEndpoints();
 app.MapAssistantEndpoints();
 app.MapAdminEndpoints();
 app.MapNotificationEndpoints();
-
-var services = app.MapGroup("/api/providers/{providerId:guid}/services")
-    .WithTags("Provider services")
-    .RequireAuthorization(new AuthorizeAttribute { Roles = "Provider" })
-    .AddEndpointFilter(async (context, next) =>
-    {
-        var providerIdValue = context.HttpContext.Request.RouteValues["providerId"]?.ToString();
-        var userIdValue = context.HttpContext.User.FindFirstValue(JwtRegisteredClaimNames.Sub);
-        if (!Guid.TryParse(providerIdValue, out var providerId) ||
-            !Guid.TryParse(userIdValue, out var userId) ||
-            providerId != userId)
-        {
-            return Results.Forbid();
-        }
-
-        return await next(context);
-    });
-
-services.MapGet("", (Guid providerId, ProviderServiceStore store) =>
-    Results.Ok(store.GetForProvider(providerId)))
-    .Produces<ProviderService[]>();
-
-services.MapGet("/{serviceId:guid}", (Guid providerId, Guid serviceId, ProviderServiceStore store) =>
-{
-    var service = store.GetForProvider(providerId, serviceId);
-    return service is null ? Results.NotFound() : Results.Ok(service);
-})
-    .WithName("GetProviderService")
-    .Produces<ProviderService>()
-    .Produces(StatusCodes.Status404NotFound);
-
-services.MapPost("", (Guid providerId, ServiceRequest request, ProviderServiceStore store) =>
-{
-    var errors = ServiceRequestValidator.Validate(request);
-    if (errors.Count > 0)
-    {
-        return Results.ValidationProblem(errors);
-    }
-
-    var service = store.Add(providerId, request);
-    return Results.Created($"/api/providers/{providerId}/services/{service.Id}", service);
-})
-    .Produces<ProviderService>(StatusCodes.Status201Created)
-    .ProducesValidationProblem();
-
-services.MapPut("/{serviceId:guid}", (Guid providerId, Guid serviceId, ServiceRequest request, ProviderServiceStore store) =>
-{
-    var errors = ServiceRequestValidator.Validate(request);
-    if (errors.Count > 0)
-    {
-        return Results.ValidationProblem(errors);
-    }
-
-    return store.Update(providerId, serviceId, request)
-        ? Results.NoContent()
-        : Results.NotFound();
-})
-    .Produces(StatusCodes.Status204NoContent)
-    .Produces(StatusCodes.Status404NotFound)
-    .ProducesValidationProblem();
-
-services.MapDelete("/{serviceId:guid}", (Guid providerId, Guid serviceId, ProviderServiceStore store) =>
-    store.Delete(providerId, serviceId) ? Results.NoContent() : Results.NotFound())
-    .Produces(StatusCodes.Status204NoContent)
-    .Produces(StatusCodes.Status404NotFound);
+app.MapCategoryEndpoints();
+app.MapProviderServiceEndpoints();
 
 var availability = app.MapGroup("/api/providers/{providerId:guid}/availability")
     .WithTags("Provider availability")

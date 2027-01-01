@@ -1,0 +1,95 @@
+@baseUrl = http://localhost:5173
+@adminToken = replace-with-admin-access-token
+@providerToken = replace-with-provider-access-token
+@categoryId = 00000000-0000-0000-0000-000000000001
+@serviceId = 00000000-0000-0000-0000-000000000002
+@providerId = 00000000-0000-0000-0000-000000000003
+
+### List catalog (Admin)
+GET {{baseUrl}}/api/admin/categories
+Authorization: Bearer {{adminToken}}
+
+### Create category (Admin)
+POST {{baseUrl}}/api/admin/categories
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "name": "Hair styling",
+  "description": "Haircuts and styling services"
+}
+
+### Update category (Admin)
+PUT {{baseUrl}}/api/admin/categories/{{categoryId}}
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "name": "Hair and styling",
+  "description": "Haircuts, coloring, and styling"
+}
+
+### Update a missing category (Admin; expect 404)
+PUT {{baseUrl}}/api/admin/categories/00000000-0000-0000-0000-000000000099
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "name": "Missing category",
+  "description": null
+}
+
+### Delete category (Admin; returns 409 while services use it)
+DELETE {{baseUrl}}/api/admin/categories/{{categoryId}}
+Authorization: Bearer {{adminToken}}
+
+### Delete a missing category (Admin; expect 404)
+DELETE {{baseUrl}}/api/admin/categories/00000000-0000-0000-0000-000000000099
+Authorization: Bearer {{adminToken}}
+
+### Browse available categories
+GET {{baseUrl}}/api/categories
+
+### Discover all services
+GET {{baseUrl}}/api/services
+
+### Discover services in a category
+GET {{baseUrl}}/api/services?categoryId={{categoryId}}
+
+### List own services (Provider)
+GET {{baseUrl}}/api/providers/{{providerId}}/services
+Authorization: Bearer {{providerToken}}
+
+### Get a provider service
+GET {{baseUrl}}/api/providers/{{providerId}}/services/{{serviceId}}
+Authorization: Bearer {{providerToken}}
+
+### Create a service assigned to a category (Provider)
+POST {{baseUrl}}/api/providers/{{providerId}}/services
+Authorization: Bearer {{providerToken}}
+Content-Type: application/json
+
+{
+  "categoryId": "{{categoryId}}",
+  "name": "Classic haircut",
+  "description": "A standard haircut appointment",
+  "durationMinutes": 45,
+  "price": 35.00
+}
+
+### Update a service and its category (Provider)
+PUT {{baseUrl}}/api/providers/{{providerId}}/services/{{serviceId}}
+Authorization: Bearer {{providerToken}}
+Content-Type: application/json
+
+{
+  "categoryId": "{{categoryId}}",
+  "name": "Classic haircut",
+  "description": "A standard haircut appointment",
+  "durationMinutes": 45,
+  "price": 35.00
+}
+
+### Delete a provider service
+DELETE {{baseUrl}}/api/providers/{{providerId}}/services/{{serviceId}}
+Authorization: Bearer {{providerToken}}
