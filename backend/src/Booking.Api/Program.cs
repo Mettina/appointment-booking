@@ -2,6 +2,8 @@ using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using Booking.Api.Endpoints;
 using Booking.Api.Models;
 using Booking.Api.Services;
@@ -12,6 +14,9 @@ using Microsoft.OpenApi;
 using Microsoft.IdentityModel.Tokens;
 
 var builder = WebApplication.CreateBuilder(args);
+
+builder.Services.ConfigureHttpJsonOptions(options =>
+    options.SerializerOptions.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.CamelCase)));
 
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(options =>
@@ -79,6 +84,7 @@ builder.Services.AddSingleton<JwtTokenService>();
 builder.Services.AddSingleton<ProviderServiceStore>();
 builder.Services.AddSingleton<WeeklyAvailabilityStore>();
 builder.Services.AddSingleton<BlockedPeriodStore>();
+builder.Services.AddSingleton<AppointmentStore>();
 
 var app = builder.Build();
 
@@ -99,6 +105,7 @@ app.UseAuthorization();
 app.MapGet("/", () => "Appointment Booking API");
 app.MapAuthEndpoints();
 app.MapUserEndpoints();
+app.MapAppointmentEndpoints();
 
 var services = app.MapGroup("/api/providers/{providerId:guid}/services")
     .WithTags("Provider services")
