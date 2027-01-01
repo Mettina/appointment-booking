@@ -2,6 +2,7 @@ using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using Booking.Api.Models.Authentication;
 using Booking.Api.Services.Authentication;
+using Booking.Api.Services.RefreshTokens;
 using Microsoft.AspNetCore.Authorization;
 
 namespace Booking.Api.Endpoints.Administration;
@@ -34,7 +35,8 @@ public static class AdminEndpoints
             Guid userId,
             UpdateUserStatusRequest request,
             ClaimsPrincipal principal,
-            InMemoryUserStore users) =>
+            InMemoryUserStore users,
+            InMemoryRefreshTokenStore refreshTokens) =>
         {
             Guid.TryParse(principal.FindFirstValue(JwtRegisteredClaimNames.Sub), out var actorId);
             if (actorId == userId)
@@ -43,6 +45,10 @@ public static class AdminEndpoints
             }
 
             var user = users.UpdateActiveStatus(userId, request.IsActive);
+            if (user is not null && !user.IsActive)
+            {
+                refreshTokens.RevokeAllForUser(userId);
+            }
             return user is null
                 ? Results.NotFound()
                 : Results.Ok(new

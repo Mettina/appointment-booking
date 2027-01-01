@@ -66,7 +66,7 @@ public static class AppointmentEndpoints
             Guid providerId,
             Guid appointmentId,
             AppointmentStore store,
-            NotificationStore notifications) =>
+            NotificationDispatcher notifications) =>
         {
             var result = store.ConfirmForProvider(providerId, appointmentId, out var appointment);
             if (result == AppointmentUpdateResult.Updated && appointment is not null)
@@ -91,7 +91,7 @@ public static class AppointmentEndpoints
             Guid providerId,
             Guid appointmentId,
             AppointmentStore store,
-            NotificationStore notifications) =>
+            NotificationDispatcher notifications) =>
         {
             var result = store.RejectForProvider(providerId, appointmentId, out var appointment);
             if (result == AppointmentUpdateResult.Updated && appointment is not null)
@@ -116,7 +116,7 @@ public static class AppointmentEndpoints
             Guid providerId,
             Guid appointmentId,
             AppointmentStore store,
-            NotificationStore notifications) =>
+            NotificationDispatcher notifications) =>
         {
             var result = store.CompleteForProvider(providerId, appointmentId, out var appointment);
             if (result == AppointmentUpdateResult.Updated && appointment is not null)
@@ -153,7 +153,7 @@ public static class AppointmentEndpoints
             WeeklyAvailabilityStore availability,
             BlockedPeriodStore blockedPeriods,
             AppointmentStore store,
-            NotificationStore notifications) =>
+            NotificationDispatcher notifications) =>
         {
             var errors = RescheduleAppointmentRequestValidator.Validate(request);
             if (errors.Count > 0)
@@ -234,7 +234,7 @@ public static class AppointmentEndpoints
             ClaimsPrincipal principal,
             AppointmentStore appointmentStore,
             ReviewStore reviewStore,
-            NotificationStore notifications) =>
+            NotificationDispatcher notifications) =>
         {
             var errors = CreateReviewRequestValidator.Validate(request);
             if (errors.Count > 0)
@@ -287,7 +287,7 @@ public static class AppointmentEndpoints
             Guid appointmentId,
             ClaimsPrincipal principal,
             AppointmentStore store,
-            NotificationStore notifications) =>
+            NotificationDispatcher notifications) =>
         {
             if (!TryGetCustomerId(principal, out var customerId))
             {
@@ -374,7 +374,7 @@ public static class AppointmentEndpoints
             WeeklyAvailabilityStore availability,
             BlockedPeriodStore blockedPeriods,
             AppointmentStore store,
-            NotificationStore notifications) =>
+            NotificationDispatcher notifications) =>
         {
             var errors = BookAppointmentRequestValidator.Validate(request);
             if (errors.Count > 0)

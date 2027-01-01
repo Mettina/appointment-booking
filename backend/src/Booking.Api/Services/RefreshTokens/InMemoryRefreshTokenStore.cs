@@ -59,6 +59,17 @@ public sealed class InMemoryRefreshTokenStore
         return true;
     }
 
+    public void RevokeAllForUser(Guid userId)
+    {
+        foreach (var (tokenHash, session) in _sessions)
+        {
+            if (session.UserId == userId)
+            {
+                _sessions.TryRemove(tokenHash, out _);
+            }
+        }
+    }
+
     private static string Hash(string token) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
 

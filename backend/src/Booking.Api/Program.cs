@@ -27,13 +27,61 @@ using Booking.Api.Services.RefreshTokens;
 using Booking.Api.Services.Reviews;
 using Booking.Api.Services.Security;
 using Booking.Api.Services.Notifications;
+using Booking.Api.Services.Email;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.OpenApi;
 using Microsoft.IdentityModel.Tokens;
+using Serilog;
+using Serilog.Events;
 
 var builder = WebApplication.CreateBuilder(args);
+
+var emailOptions = builder.Configuration.GetSection("Email:Smtp").Get<EmailOptions>() ?? new EmailOptions();
+var smtpConfigurationProvided =
+    !string.IsNullOrWhiteSpace(emailOptions.Host) ||
+    !string.IsNullOrWhiteSpace(emailOptions.FromAddress) ||
+    !string.IsNullOrWhiteSpace(emailOptions.UserName) ||
+    !string.IsNullOrWhiteSpace(emailOptions.Password);
+if (smtpConfigurationProvided && !emailOptions.IsConfigured)
+{
+    throw new InvalidOperationException("Email:Smtp requires both Host and FromAddress.");
+}
+if (!builder.Environment.IsDevelopment() && !emailOptions.IsConfigured)
+{
+    throw new InvalidOperationException("Set Email:Smtp:Host and Email:Smtp:FromAddress before running outside Development.");
+}
+if (emailOptions.IsConfigured &&
+    (emailOptions.Port is < 1 or > 65535 ||
+     !MimeKit.MailboxAddress.TryParse(emailOptions.FromAddress, out _) ||
+     (string.IsNullOrWhiteSpace(emailOptions.UserName) != string.IsNullOrWhiteSpace(emailOptions.Password))))
+{
+    throw new InvalidOperationException("Email:Smtp configuration is invalid.");
+}
+
+var openAiOptions = builder.Configuration.GetSection("OpenAI").Get<OpenAiOptions>() ?? new OpenAiOptions();
+if (openAiOptions.IsConfigured &&
+    (string.IsNullOrWhiteSpace(openAiOptions.Model) ||
+     !Uri.TryCreate(openAiOptions.Endpoint, UriKind.Absolute, out var openAiEndpoint) ||
+     (openAiEndpoint.Scheme != Uri.UriSchemeHttps &&
+      !(builder.Environment.IsDevelopment() &&
+        openAiEndpoint.IsLoopback &&
+        openAiEndpoint.Scheme == Uri.UriSchemeHttp))))
+{
+    throw new InvalidOperationException("OpenAI requires a model and an absolute HTTPS endpoint (loopback HTTP is allowed in Development).");
+}
+if (!builder.Environment.IsDevelopment() && !openAiOptions.IsConfigured)
+{
+    throw new InvalidOperationException("Set OpenAI:ApiKey before running outside Development.");
+}
+
+builder.Host.UseSerilog((_, _, loggerConfiguration) =>
+    loggerConfiguration
+        .MinimumLevel.Information()
+        .MinimumLevel.Override("Microsoft.AspNetCore", LogEventLevel.Warning)
+        .Enrich.FromLogContext()
+        .WriteTo.Console());
 
 builder.Services.ConfigureHttpJsonOptions(options =>
     options.SerializerOptions.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.CamelCase)));
@@ -108,8 +156,16 @@ builder.Services.AddSingleton<BlockedPeriodStore>();
 builder.Services.AddSingleton<AppointmentStore>();
 builder.Services.AddSingleton<ReviewStore>();
 builder.Services.AddSingleton<NotificationStore>();
+builder.Services.AddSingleton<EmailOptions>(emailOptions);
+builder.Services.AddSingleton<IEmailSender, SmtpEmailSender>();
+builder.Services.AddSingleton<EmailNotificationQueue>();
+builder.Services.AddSingleton<NotificationDispatcher>();
+builder.Services.AddHostedService<EmailNotificationWorker>();
 builder.Services.AddSingleton<AppointmentAuditStore>();
 builder.Services.AddSingleton<AssistantService>();
+builder.Services.AddHttpClient<OpenAiAssistantService>(client =>
+    client.Timeout = TimeSpan.FromSeconds(20));
+builder.Services.AddSingleton(openAiOptions);
 
 var app = builder.Build();
 
@@ -135,10 +191,10 @@ if (app.Environment.IsDevelopment())
     app.UseSwaggerUI();
 }
 
+app.UseSerilogRequestLogging();
 app.UseAuthentication();
 app.UseAuthorization();
 
-app.MapGet("/", () => "Appointment Booking API");
 app.MapAuthEndpoints();
 app.MapUserEndpoints();
 app.MapAppointmentEndpoints();
@@ -327,3 +383,7 @@ blockedPeriods.MapDelete("/{periodId:guid}", (
     .Produces(StatusCodes.Status404NotFound);
 
 app.Run();
+
+public partial class Program
+{
+}

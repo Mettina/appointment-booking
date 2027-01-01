@@ -14,4 +14,5 @@ public sealed record AssistantSlot(
 public sealed record AssistantResponse(
     string Message,
     ProviderService[] MatchingServices,
-    AssistantSlot[] AvailableSlots);
+    AssistantSlot[] AvailableSlots,
+    bool AiPowered = false);

@@ -63,6 +63,8 @@ public static class AuthRequestValidator
         return errors;
     }
 
+    public static bool IsValidEmailAddress(string email) => IsValidEmail(email);
+
     private static bool IsValidEmail(string email) =>
         !string.IsNullOrWhiteSpace(email)
         && email.Length <= 254

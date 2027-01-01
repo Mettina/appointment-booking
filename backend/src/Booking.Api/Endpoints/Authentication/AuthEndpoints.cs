@@ -5,6 +5,7 @@ using Booking.Api.Services.Authentication;
 using Booking.Api.Services.Administration;
 using Booking.Api.Services.RefreshTokens;
 using Booking.Api.Services.Security;
+using Booking.Api.Services.Email;
 using Microsoft.AspNetCore.Identity;
 
 namespace Booking.Api.Endpoints.Authentication;
@@ -15,10 +16,13 @@ public static class AuthEndpoints
     {
         var auth = endpoints.MapGroup("/api/auth").WithTags("Authentication");
 
-        auth.MapPost("/register", (
+        auth.MapPost("/register", async (
             RegisterRequest request,
             InMemoryUserStore users,
-            AccountActionTokenStore actionTokens) =>
+            AccountActionTokenStore actionTokens,
+            IEmailSender emailSender,
+            IHostEnvironment environment,
+            CancellationToken cancellationToken) =>
         {
             var errors = AuthRequestValidator.ValidateRegistration(request);
             if (errors.Count > 0)
@@ -33,11 +37,22 @@ public static class AuthEndpoints
             }
 
             var verificationToken = actionTokens.Issue(user.Id, AccountActionType.EmailVerification);
+            if (emailSender.IsConfigured)
+            {
+                await emailSender.SendAsync(
+                    user.Email,
+                    "Verify your appointment booking account",
+                    $"Your email verification token is:{Environment.NewLine}{verificationToken}{Environment.NewLine}{Environment.NewLine}Submit it to POST /api/auth/verify-email. The token expires in one hour.",
+                    cancellationToken);
+            }
+
             return Results.Json(
                 new
                 {
                     User = new AuthenticatedUser(user.Id, user.FullName, user.Email, user.Role),
-                    EmailVerificationToken = verificationToken
+                    EmailVerificationToken = !emailSender.IsConfigured && environment.IsDevelopment()
+                        ? verificationToken
+                        : null
                 },
                 statusCode: StatusCodes.Status201Created);
         })
@@ -62,7 +77,7 @@ public static class AuthEndpoints
                 return Results.Unauthorized();
             }
 
-            if (!user.IsActive)
+            if (!user.IsActive || !user.IsEmailVerified)
             {
                 return Results.Unauthorized();
             }
@@ -93,7 +108,7 @@ public static class AuthEndpoints
             }
 
             var user = users.FindById(userId);
-            return user is null
+            return user is null || !user.IsActive || !user.IsEmailVerified
                 ? Results.Unauthorized()
                 : Results.Ok(tokens.CreateToken(user));
         })
@@ -155,29 +170,89 @@ public static class AuthEndpoints
             .Produces(StatusCodes.Status200OK)
             .Produces(StatusCodes.Status400BadRequest);
 
-        auth.MapPost("/forgot-password", (
+        auth.MapPost("/resend-verification", async (
             ForgotPasswordRequest request,
             InMemoryUserStore users,
-            AccountActionTokenStore actionTokens) =>
+            AccountActionTokenStore actionTokens,
+            IEmailSender emailSender,
+            IHostEnvironment environment,
+            CancellationToken cancellationToken) =>
         {
-            var email = request.Email?.Trim();
-            if (string.IsNullOrWhiteSpace(email))
+            if (!AuthRequestValidator.IsValidEmailAddress(request.Email))
             {
                 return Results.ValidationProblem(new Dictionary<string, string[]>
                 {
-                    [nameof(request.Email)] = ["Email is required."]
+                    [nameof(request.Email)] = ["A valid email address is required."]
                 });
             }
 
-            var user = users.FindByEmail(email);
-            var resetToken = user is null
-                ? null
-                : actionTokens.Issue(user.Id, AccountActionType.PasswordReset);
+            var user = users.FindByEmail(request.Email);
+            string? developmentToken = null;
+            if (user is not null && !user.IsEmailVerified)
+            {
+                var token = actionTokens.Issue(user.Id, AccountActionType.EmailVerification);
+                if (emailSender.IsConfigured)
+                {
+                    await emailSender.SendAsync(
+                        user.Email,
+                        "Verify your appointment booking account",
+                        $"Your email verification token is:{Environment.NewLine}{token}{Environment.NewLine}{Environment.NewLine}Submit it to POST /api/auth/verify-email. The token expires in one hour.",
+                        cancellationToken);
+                }
+                else if (environment.IsDevelopment())
+                {
+                    developmentToken = token;
+                }
+            }
+
+            return Results.Ok(new
+            {
+                message = "If the account exists and is not verified, verification instructions have been sent.",
+                EmailVerificationToken = developmentToken
+            });
+        })
+            .Produces(StatusCodes.Status200OK)
+            .ProducesValidationProblem();
+
+        auth.MapPost("/forgot-password", async (
+            ForgotPasswordRequest request,
+            InMemoryUserStore users,
+            AccountActionTokenStore actionTokens,
+            IEmailSender emailSender,
+            IHostEnvironment environment,
+            CancellationToken cancellationToken) =>
+        {
+            if (!AuthRequestValidator.IsValidEmailAddress(request.Email))
+            {
+                return Results.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    [nameof(request.Email)] = ["A valid email address is required."]
+                });
+            }
+
+            var user = users.FindByEmail(request.Email);
+            string? developmentToken = null;
+            if (user is not null)
+            {
+                var token = actionTokens.Issue(user.Id, AccountActionType.PasswordReset);
+                if (emailSender.IsConfigured)
+                {
+                    await emailSender.SendAsync(
+                        user.Email,
+                        "Reset your appointment booking password",
+                        $"Your password reset token is:{Environment.NewLine}{token}{Environment.NewLine}{Environment.NewLine}Submit it to POST /api/auth/reset-password. The token expires in one hour.",
+                        cancellationToken);
+                }
+                else if (environment.IsDevelopment())
+                {
+                    developmentToken = token;
+                }
+            }
 
             return Results.Ok(new
             {
                 message = "If the account exists, password reset instructions have been sent.",
-                ResetToken = resetToken
+                ResetToken = developmentToken
             });
         })
             .Produces(StatusCodes.Status200OK)
@@ -186,7 +261,8 @@ public static class AuthEndpoints
         auth.MapPost("/reset-password", (
             ResetPasswordRequest request,
             AccountActionTokenStore actionTokens,
-            InMemoryUserStore users) =>
+            InMemoryUserStore users,
+            InMemoryRefreshTokenStore refreshTokens) =>
         {
             var errors = new Dictionary<string, string[]>();
             if (string.IsNullOrWhiteSpace(request.Password) || request.Password.Length < 8)
@@ -215,6 +291,7 @@ public static class AuthEndpoints
                 return Results.BadRequest(new { message = "The password reset token is invalid or has expired." });
             }
 
+            refreshTokens.RevokeAllForUser(userId);
             return Results.Ok(new { message = "Password reset successfully." });
         })
             .Produces(StatusCodes.Status200OK)
