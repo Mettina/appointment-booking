@@ -130,7 +130,7 @@ public static class AppointmentEndpoints
             return UpdateProviderAppointment(
                 result,
                 appointment,
-                "Only confirmed appointments can be completed.");
+                "Only confirmed appointments that have ended can be completed.");
         })
             .WithSummary("Mark a confirmed appointment as completed")
             .Produces<Appointment>()

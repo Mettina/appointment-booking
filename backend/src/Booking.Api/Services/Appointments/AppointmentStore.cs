@@ -208,8 +208,8 @@ public sealed class AppointmentStore
                 updatedAppointment = null;
                 return AppointmentUpdateResult.NotFound;
             }
-
-            if (!allowedCurrentStatuses.Contains(appointment.Status))
+                if (!allowedCurrentStatuses.Contains(appointment.Status) ||
+                (newStatus == AppointmentStatus.Completed && appointment.EndsAtUtc > DateTimeOffset.UtcNow))
             {
                 updatedAppointment = null;
                 return AppointmentUpdateResult.InvalidStatus;
