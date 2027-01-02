@@ -84,6 +84,7 @@ public static class AuthEndpoints
 
             return Results.Ok(tokens.CreateToken(user));
         })
+            .RequireRateLimiting("login")
             .Produces<LoginResponse>()
             .ProducesValidationProblem()
             .Produces(StatusCodes.Status401Unauthorized);

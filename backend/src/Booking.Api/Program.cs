@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Threading.RateLimiting;
 using Booking.Api.Endpoints.Appointments;
 using Booking.Api.Endpoints.Authentication;
 using Booking.Api.Endpoints.Users;
@@ -133,6 +134,22 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(options =>
     {
         options.MapInboundClaims = false;
+        options.Events = new JwtBearerEvents
+        {
+            OnTokenValidated = context =>
+            {
+                var users = context.HttpContext.RequestServices.GetRequiredService<InMemoryUserStore>();
+                var id = context.Principal?.FindFirstValue(JwtRegisteredClaimNames.Sub);
+                var role = context.Principal?.FindFirstValue("role");
+                var user = Guid.TryParse(id, out var userId) ? users.FindById(userId) : null;
+                if (user is null || !user.IsActive || user.Role != role)
+                {
+                    context.Fail("This account is no longer valid.");
+                }
+
+                return Task.CompletedTask;
+            }
+        };
         options.TokenValidationParameters = new TokenValidationParameters
         {
             ValidateIssuerSigningKey = true,
@@ -177,6 +194,13 @@ builder.Services.AddHttpClient<OpenAiAssistantService>(client =>
 builder.Services.AddSingleton(openAiOptions);
 builder.Services.AddCors(options => options.AddDefaultPolicy(policy =>
  policy.WithOrigins("http://localhost:3000").AllowAnyHeader().AllowAnyMethod()));
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.AddPolicy("login", http => RateLimitPartition.GetFixedWindowLimiter(
+        http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 10, Window = TimeSpan.FromMinutes(1) }));
+});
 var app = builder.Build();
 app.UseExceptionHandler();
 app.UseStatusCodePages();
@@ -207,6 +231,7 @@ app.UseSerilogRequestLogging();
 app.UseCors();
 app.UseAuthentication();
 app.UseAuthorization();
+app.UseRateLimiter();
 
 app.MapAuthEndpoints();
 app.MapUserEndpoints();

@@ -37,9 +37,11 @@ public sealed class AssistantService(
                 service.DurationMinutes,
                 service.Price))
             .ToArray();
+        var ignored = new[] { "the", "and", "for", "need", "want", "with", "book", "please", "today", "tomorrow" };
         var words = request.Message
             .Split([' ', ',', '.', '?', '!'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Select(word => word.Trim().Trim('"').ToLowerInvariant())
+            .Select(word => word.Trim('"').ToLowerInvariant())
+            .Where(word => word.Length >= 3 && !ignored.Contains(word))
             .ToArray();
 
         var matchingServices = allServices
@@ -55,7 +57,11 @@ public sealed class AssistantService(
             matchingServices = allServices.Take(10).ToArray();
         }
 
-        var targetDate = ResolveDate(request);
+        var zoneId = matchingServices
+            .Select(service => availability.GetForProvider(service.ProviderId)?.TimeZoneId)
+            .FirstOrDefault(id => id is not null);
+        var zone = zoneId is null ? TimeZoneInfo.Utc : TimeZoneInfo.FindSystemTimeZoneById(zoneId);
+        var targetDate = ResolveDate(request, zone);
         var slots = FindSlots(matchingServices, targetDate);
 
         var message = targetDate is null
@@ -162,21 +168,22 @@ public sealed class AssistantService(
         return result.ToArray();
     }
 
-    private static DateOnly? ResolveDate(AssistantRequest request)
+    private static DateOnly? ResolveDate(AssistantRequest request, TimeZoneInfo zone)
     {
         if (request.Date is not null)
         {
-            return DateOnly.FromDateTime(request.Date.Value.UtcDateTime);
+            return DateOnly.FromDateTime(request.Date.Value.Date);
         }
 
+        var localNow = TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, zone).DateTime;
         var message = request.Message.ToLowerInvariant();
         if (message.Contains("tomorrow"))
         {
-            return DateOnly.FromDateTime(DateTime.UtcNow.AddDays(1));
+            return DateOnly.FromDateTime(localNow.AddDays(1));
         }
         if (message.Contains("today"))
         {
-            return DateOnly.FromDateTime(DateTime.UtcNow);
+            return DateOnly.FromDateTime(localNow);
         }
 
         var match = System.Text.RegularExpressions.Regex.Match(

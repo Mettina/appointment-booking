@@ -36,7 +36,7 @@ ADMIN=$(get accessToken); ADMIN_ID=$(get id)
 req POST /api/admin/categories "$ADMIN" "{\"name\":\"Hair $RUN\",\"description\":\"Hair\"}"
 CATEGORY=$(get id)
 signup "sara$RUN@test.com" "Sara Provider" Provider;  SARA=$TOKEN; SARA_ID=$USER_ID
-signup "abel$RUN@test.com" "Abel Customer" Customer;  ABEL=$TOKEN
+signup "abel$RUN@test.com" "Abel Customer" Customer;  ABEL=$TOKEN; ABEL_ID=$USER_ID
 req POST "/api/providers/$SARA_ID/services" "$SARA" "{\"categoryId\":\"$CATEGORY\",\"name\":\"Haircut\",\"description\":\"Basic\",\"durationMinutes\":60,\"price\":300}"
 SERVICE=$(get id)
 req PUT "/api/providers/$SARA_ID/availability/weekly" "$SARA" '{"timeZoneId":"Africa/Nairobi","windows":[{"day":"Monday","startTime":"09:00","endTime":"12:00"}]}'
@@ -64,5 +64,14 @@ req DELETE "/api/providers/$SARA_ID/services/$SERVICE" "$SARA"; check "6. Cannot
 req POST "/api/providers/$SARA_ID/availability/blocked-periods" "$SARA" "{\"startsAt\":\"${DAY}T08:00:00Z\",\"endsAt\":\"${DAY}T09:00:00Z\",\"reason\":\"Lunch\"}"
 check "7. Cannot block a booked time" 409 "$CODE"
 req PUT "/api/admin/users/$ADMIN_ID/role" "$ADMIN" '{"role":"Customer"}'; check "8. Admin cannot change own role" 409 "$CODE"
+
+# Step 2
+req POST "/api/providers/$SARA_ID/services" "$SARA" "{\"categoryId\":\"$CATEGORY\",\"name\":\"Massage\",\"description\":\"Relax\",\"durationMinutes\":60,\"price\":400}"
+req POST /api/assistant/search "$ABEL" '{"message":"I need a haircut"}'
+check "AI search ignores short words" 0 "$(echo "$BODY" | grep -c '"name":"Massage"')"
+req PUT "/api/admin/users/$ABEL_ID/status" "$ADMIN" '{"isActive":false}'
+req GET /api/providers "$ABEL"; check "Deactivated user is blocked at once" 401 "$CODE"
+for i in $(seq 1 11); do req POST /api/auth/login "" '{"email":"nobody@test.com","password":"wrong-password"}'; done
+check "Too many login tries are stopped" 429 "$CODE"
 
 echo; echo "Passed: $PASS   Failed: $FAIL"
