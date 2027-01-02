@@ -40,7 +40,7 @@ using Serilog;
 using Serilog.Events;
 
 var builder = WebApplication.CreateBuilder(args);
-
+ 
 var emailOptions = builder.Configuration.GetSection("Email:Smtp").Get<EmailOptions>() ?? new EmailOptions();
 var smtpConfigurationProvided =
     !string.IsNullOrWhiteSpace(emailOptions.Host) ||
@@ -174,7 +174,8 @@ builder.Services.AddScoped<AssistantService>();
 builder.Services.AddHttpClient<OpenAiAssistantService>(client =>
     client.Timeout = TimeSpan.FromSeconds(20));
 builder.Services.AddSingleton(openAiOptions);
-
+builder.Services.AddCors(options => options.AddDefaultPolicy(policy =>
+ policy.WithOrigins("http://localhost:3000").AllowAnyHeader().AllowAnyMethod()));
 var app = builder.Build();
 app.UseExceptionHandler();
 app.UseStatusCodePages();
@@ -202,6 +203,7 @@ if (app.Environment.IsDevelopment())
 }
 
 app.UseSerilogRequestLogging();
+app.UseCors();
 app.UseAuthentication();
 app.UseAuthorization();
 
