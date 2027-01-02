@@ -26,12 +26,7 @@ public sealed class EmailNotificationWorker(
             {
                 throw;
             }
-            catch (Exception exception) when (
-                exception is SmtpCommandException or
-                SmtpProtocolException or
-                MailKit.Security.AuthenticationException or
-                IOException or
-                SocketException)
+            catch (Exception exception)
             {
                 logger.LogError(
                     exception,

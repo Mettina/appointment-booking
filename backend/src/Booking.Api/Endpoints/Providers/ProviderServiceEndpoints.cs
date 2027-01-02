@@ -1,3 +1,5 @@
+using Booking.Api.Models.Appointments;
+using Booking.Api.Services.Appointments;
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using Booking.Application.Providers;
@@ -79,11 +81,20 @@ public static class ProviderServiceEndpoints
             .Produces(StatusCodes.Status404NotFound)
             .ProducesValidationProblem();
 
-        services.MapDelete("/{serviceId:guid}", async Task<Results<NoContent, NotFound>> (
-            Guid providerId, Guid serviceId, IProviderServiceCatalog catalog, CancellationToken cancellationToken) =>
-            await catalog.DeleteAsync(providerId, serviceId, cancellationToken)
+        services.MapDelete("/{serviceId:guid}", async Task<Results<NoContent, NotFound, Conflict<string>>> (
+            Guid providerId, Guid serviceId, IProviderServiceCatalog catalog,
+            AppointmentStore appointments, CancellationToken cancellationToken) =>
+        {
+            var inUse = appointments.GetForProvider(providerId).Any(a =>
+                a.ServiceId == serviceId &&
+                a.Status is AppointmentStatus.Pending or AppointmentStatus.Confirmed);
+            if (inUse)
+                return TypedResults.Conflict("This service has active appointments.");
+
+            return await catalog.DeleteAsync(providerId, serviceId, cancellationToken)
                 ? TypedResults.NoContent()
-                : TypedResults.NotFound())
+                : TypedResults.NotFound();
+        })
             .WithSummary("Delete a provider service")
             .WithDescription("Deletes a service only when it belongs to the authenticated provider.")
             .Produces(StatusCodes.Status204NoContent)

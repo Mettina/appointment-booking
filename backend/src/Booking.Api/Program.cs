@@ -15,6 +15,7 @@ using Booking.Api.Endpoints.Providers;
 using Booking.Application.Categories;
 using Booking.Application.Providers;
 using Booking.Api.Models;
+using Booking.Api.Models.Appointments;
 using Booking.Api.Models.Authentication;
 using Booking.Api.Models.Availability;
 using Booking.Api.Services;
@@ -298,12 +299,21 @@ blockedPeriods.MapGet("/{periodId:guid}", (
 blockedPeriods.MapPost("", (
     Guid providerId,
     BlockedPeriodRequest request,
-    BlockedPeriodStore store) =>
+    BlockedPeriodStore store,
+    AppointmentStore appointmentStore) =>
 {
     var errors = BlockedPeriodValidator.Validate(request);
     if (errors.Count > 0)
     {
         return Results.ValidationProblem(errors);
+    }
+
+    var booked = appointmentStore.GetForProvider(providerId).Any(a =>
+        a.Status is AppointmentStatus.Pending or AppointmentStatus.Confirmed &&
+        request.StartsAt < a.EndsAtUtc && request.EndsAt > a.StartsAtUtc);
+    if (booked)
+    {
+        return Results.Conflict(new { message = "You already have an appointment at this time." });
     }
 
     var created = store.AddIfNotOverlapping(providerId, request);

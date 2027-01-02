@@ -68,6 +68,7 @@ public static class AdminEndpoints
         admin.MapPut("/users/{userId:guid}/role", (
             Guid userId,
             UpdateUserRoleRequest request,
+            ClaimsPrincipal principal,
             InMemoryUserStore users) =>
         {
             if (request.Role is not ("Customer" or "Provider" or "Admin"))
@@ -76,6 +77,12 @@ public static class AdminEndpoints
                 {
                     [nameof(request.Role)] = ["Role must be Customer, Provider, or Admin."]
                 });
+            }
+
+            Guid.TryParse(principal.FindFirstValue(JwtRegisteredClaimNames.Sub), out var actorId);
+            if (actorId == userId)
+            {
+                return Results.Conflict(new { message = "An administrator cannot change their own role." });
             }
 
             var user = users.SetRole(userId, request.Role);

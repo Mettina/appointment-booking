@@ -133,7 +133,8 @@ public sealed class AppointmentStore
             updatedAppointment = appointment with
             {
                 StartsAtUtc = startsAtUtc,
-                EndsAtUtc = endsAtUtc
+                EndsAtUtc = endsAtUtc,
+                Status = AppointmentStatus.Pending
             };
             _appointments[appointmentId] = updatedAppointment;
             _auditStore.Add(
@@ -141,7 +142,7 @@ public sealed class AppointmentStore
                 customerId,
                 "Rescheduled",
                 appointment.Status,
-                appointment.Status,
+                AppointmentStatus.Pending,
                 appointment.StartsAtUtc,
                 startsAtUtc);
             return AppointmentRescheduleResult.Updated;
