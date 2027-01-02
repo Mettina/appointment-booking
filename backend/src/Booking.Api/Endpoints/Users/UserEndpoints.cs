@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authorization;
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using Booking.Api.Models.Authentication;
@@ -54,6 +55,14 @@ public static class UserEndpoints
             .ProducesValidationProblem()
             .Produces(StatusCodes.Status401Unauthorized);
 
+        endpoints.MapGet("/api/providers", (InMemoryUserStore store) =>
+   Results.Ok(store.GetAll()
+       .Where(u => u.Role == "Provider" && u.IsActive && u.IsEmailVerified)
+       .OrderBy(u => u.FullName)
+       .Select(u => new { u.Id, u.FullName })))
+       .RequireAuthorization(new AuthorizeAttribute { Roles = "Customer" })
+       .WithTags("Service discovery")
+       .WithSummary("List providers with their names");
         return users;
     }
 
