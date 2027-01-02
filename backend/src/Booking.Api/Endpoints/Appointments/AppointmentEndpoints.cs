@@ -444,6 +444,70 @@ public static class AppointmentEndpoints
             .ProducesValidationProblem()
             .Produces(StatusCodes.Status404NotFound)
             .Produces(StatusCodes.Status409Conflict);
+        endpoints.MapGet("/api/providers/{providerId:guid}/services/{serviceId:guid}/slots", async (
+Guid providerId,
+Guid serviceId,
+DateOnly date,
+IProviderServiceCatalog services,
+WeeklyAvailabilityStore availability,
+BlockedPeriodStore blockedPeriods,
+AppointmentStore store,
+CancellationToken cancellationToken) =>
+{
+var service = await services.GetForProviderAsync(providerId, serviceId, cancellationToken);
+if (service is null)
+{
+    return Results.NotFound(new { message = "Provider service was not found." });
+}
+
+var slots = new List<DateTimeOffset>();
+var schedule = availability.GetForProvider(providerId);
+if (schedule is null)
+{
+    return Results.Ok(slots);
+}
+
+var timeZone = TimeZoneInfo.FindSystemTimeZoneById(schedule.TimeZoneId);
+var duration = TimeSpan.FromMinutes(service.DurationMinutes);
+
+    // Times that are already taken
+var busy = store.GetForProvider(providerId)
+    .Where(a => a.Status is AppointmentStatus.Pending or AppointmentStatus.Confirmed)
+    .Select(a => (Start: a.StartsAtUtc, End: a.EndsAtUtc))
+    .Concat(blockedPeriods.GetForProvider(providerId)
+        .Select(p => (Start: p.StartsAtUtc, End: p.EndsAtUtc)))
+    .ToArray();
+
+foreach (var window in schedule.Windows.Where(w => w.Day == date.DayOfWeek.ToString()))
+{
+    var open = TimeOnly.ParseExact(window.StartTime, "HH:mm", CultureInfo.InvariantCulture).ToTimeSpan();
+    var close = TimeOnly.ParseExact(window.EndTime, "HH:mm", CultureInfo.InvariantCulture).ToTimeSpan();
+
+    for (var time = open; time + duration <= close; time += TimeSpan.FromMinutes(30))
+    {
+        var local = date.ToDateTime(TimeOnly.FromTimeSpan(time));
+        if (timeZone.IsInvalidTime(local))
+        {
+            continue;
+        }
+
+        var start = new DateTimeOffset(TimeZoneInfo.ConvertTimeToUtc(local, timeZone));
+        var end = start + duration;
+
+        if (start > DateTimeOffset.UtcNow && !busy.Any(b => start < b.End && end > b.Start))
+        {
+            slots.Add(start);
+        }
+    }
+}
+
+return Results.Ok(slots);
+})
+.RequireAuthorization(new AuthorizeAttribute { Roles = "Customer" })
+.WithTags("Appointments")
+.WithSummary("List free start times (UTC) for a service on one date")
+.Produces<DateTimeOffset[]>()
+.Produces(StatusCodes.Status404NotFound);
 
         return endpoints;
     }
